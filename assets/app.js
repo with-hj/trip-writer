@@ -2849,7 +2849,7 @@
       if (
         response.status === 400 &&
         !options.minimal &&
-        /thinking|temperature|top_?k|top_?p|penalt|unsupported|tool|google_search/i.test(message)
+        /thinking|temperature|top_?k|top_?p|penalt|unsupported/i.test(message)
       ) {
         return geminiRequest(model, prompt, key, { ...options, minimal: true });
       }
