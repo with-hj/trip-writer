@@ -1330,6 +1330,7 @@
     state.prompt = prompt;
     state.postText = blocksToText(blocks);
 
+    $("#demoNote").hidden = state.mode === "ai";
     renderPost(blocks);
     renderTags(tags);
     promptBox.textContent = prompt;
