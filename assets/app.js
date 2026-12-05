@@ -950,9 +950,9 @@
 
       fillPlace(name, address);
       if (parsed.short && parsed.lat == null) {
-        toast(`단축 링크라 주소는 읽지 못했어요. ‘${name}’ 이름으로 채웠어요`);
+        toast("단축 링크라 주소는 읽지 못했어요. 이름만 채웠어요");
       } else {
-        toast(`구글맵 링크에서 ‘${name}’을(를) 채웠어요`);
+        toast("구글맵 링크에서 장소와 주소를 채웠어요");
       }
       return { ok: true, address };
     } catch (error) {
@@ -1209,7 +1209,7 @@
     confirmBtn.textContent = "이 이름 그대로 확정하기";
     confirmBtn.addEventListener("click", () => {
       fillPlace(query, "");
-      toast(`‘${query}’로 확정했어요`);
+      toast("장소 이름을 그대로 확정했어요");
     });
     actions.appendChild(confirmBtn);
 
