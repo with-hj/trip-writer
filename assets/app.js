@@ -1047,7 +1047,7 @@
     if (downClauses.length) {
       if (/타월|빨래/.test(downClauses[0])) {
         downsideSentence =
-          "다만 마사지 중간에 직원분이 타월을 빨래하러 가면서 자리를 비우셨어요. 그때마다 흐름이 살짝 끊겨서 아쉬웠습니다.";
+          "중간에 직원분이 타월을 빨래하러 가면서 자리를 비우셨어요. 그때마다 흐름이 살짝 끊겨서 아쉬웠습니다.";
       } else {
         downsideSentence = polishNoteClause(downClauses[0]);
       }
@@ -1163,14 +1163,30 @@
       });
     }
 
-    if (a.discountSentence) {
-      push({
-        type: "p",
-        text: `${a.discountSentence}${
-          a.lastDay ? " 마지막 날 일정에 비용까지 챙길 수 있었던 게 꽤 만족스러웠습니다." : ""
-        }`,
-      });
+    if (a.discountChip || a.airportFree) {
+      const introBits = [];
+      if (a.reservePct && a.reviewPct && a.totalPct) {
+        introBits.push(
+          `할인은 예약 ${a.reservePct}%에 구글 리뷰 ${a.reviewPct}%를 더해 총 ${a.totalPct}%를 받았어요.`
+        );
+      } else if (a.totalPct) {
+        introBits.push(`예약하면서 총 ${a.totalPct}% 할인을 받았어요.`);
+      }
+      if (a.airportFree) introBits.push("공항 샌딩까지 무료로 해결한 것도 마음에 들었습니다.");
+      if (a.lastDay) introBits.push("마지막 날 일정에 비용까지 챙길 수 있었던 게 꽤 만족스러웠습니다.");
+      push({ type: "p", text: introBits.join(" ") });
     }
+
+    push({ type: "h2", text: `📍 ${place} 기본 정보` });
+    push({
+      type: "quote",
+      text: [
+        placeLine(input, place),
+        "이용 시간 · 방문 전 확인 필요 (시즌마다 달라요)",
+        `예약 · ${platforms.join(" / ")} 사전 예약 추천`,
+        "준비물 · 수건, 여분 옷, 현금 소액",
+      ].join("\n"),
+    });
 
     push({ type: "h2", text: "✨ 다녀와서 가장 좋았던 순간" });
     push({
@@ -1181,7 +1197,6 @@
     });
 
     const goodItems = [];
-    if (a.massageGood) goodItems.push("마사지가 시원해서 여행의 피로가 한 번에 풀렸어요");
     if (a.luggage || a.shower) goodItems.push("짐을 맡아 주셔서 마지막 날에도 손이 가벼웠어요");
     if (a.rideTo) goodItems.push(`이동이 ${a.rideTo}분 만에 끝나서 시간이 넉넉했어요`);
     if (a.cityPickup) goodItems.push("시내에서 픽업을 받아 이동이 편했어요");
@@ -1265,9 +1280,9 @@
     push({ type: "h2", text: "⚠️ 솔직히 아쉬웠던 점" });
     push({
       type: "p",
-      text:
-        a.downsideSentence ||
-        "사람이 몰리는 시간대에는 대기가 길어질 수 있어요. 오전 첫 타임을 노리거나 미리 예약하고 가는 쪽이 마음 편합니다.",
+      text: a.downsideSentence
+        ? `${a.massageGood ? "마사지는 시원했지만, " : ""}${a.downsideSentence}`
+        : "사람이 몰리는 시간대에는 대기가 길어질 수 있어요. 오전 첫 타임을 노리거나 미리 예약하고 가는 쪽이 마음 편합니다.",
     });
 
     push({ type: "h2", text: "👥 이런 분께 추천해요" });
@@ -1361,6 +1376,7 @@
     push({ type: "p", text: conclusion });
 
     const summaryLines = [];
+    if (input.placeAddress) summaryLines.push(`위치 · ${input.placeAddress}`);
     if (a.discountChip) summaryLines.push(`할인 · ${a.discountChip}`);
     if (a.airportFree) {
       summaryLines.push(
@@ -1369,7 +1385,11 @@
     }
     if (a.cityPickup) summaryLines.push(`시내 픽업 · ${a.citySpot || "시내"}에서 무료 픽업`);
     if (facilityChip) summaryLines.push(`편의시설 · ${facilityChip.replace(/·/g, " / ")}`);
-    if (a.rideFrom && a.rideTo) summaryLines.push(`이동 · ${a.rideFrom}분 거리를 ${a.rideTo}분에`);
+    if (a.rideFrom && a.rideTo) {
+      summaryLines.push(
+        `이동 · ${a.airportFree ? "시내→공항 " : ""}${a.rideFrom}분 거리를 ${a.rideTo}분에`
+      );
+    }
     if (a.downsideSentence) {
       const shortDown = /타월|빨래/.test(a.text)
         ? "마사지 중 직원이 타월 빨래하러 자리를 비움"
@@ -1428,7 +1448,7 @@
       section("이동은 얼마나 걸릴까?");
       push({
         type: "p",
-        text: `${a.rideFrom}분 정도 걸리는 거리인데, ${a.oldCar ? "차는 조금 오래된 편이었지만 " : ""}택시 기사님이 ${a.rideTo}분 만에 데려다줬어요. 교통 상황에 따라 달라질 수 있으니 비행기 시간은 넉넉하게 잡으세요.`,
+        text: `${a.airportFree ? "시내에서 공항까지 " : ""}${a.rideFrom}분 정도 걸리는 거리인데, ${a.oldCar ? "차는 조금 오래된 편이었지만 " : ""}택시 기사님이 ${a.rideTo}분 만에 데려다줬어요. 교통 상황에 따라 달라질 수 있으니 비행기 시간은 넉넉하게 잡으세요.`,
       });
     }
 
@@ -1436,7 +1456,7 @@
     push({
       type: "p",
       text: a.downsideSentence
-        ? `${a.massageGood ? "마사지 자체는 시원했어요. " : ""}${a.downsideSentence} ${
+        ? `${a.massageGood ? "마사지 자체는 시원했어요. 다만 " : ""}${a.downsideSentence} ${
             a.longMin ? `${a.longMin}분 내내 이어지는 집중도를 기대한다면 참고하세요.` : ""
           }`
         : "사람이 몰리는 시간대에는 대기가 길어질 수 있어요. 오전 첫 타임이나 예약 시간을 앞당기는 쪽이 마음 편합니다.",
@@ -1473,7 +1493,9 @@
     if (a.discountChip) {
       push({
         type: "p",
-        text: "Q. 할인은 중복으로 받을 수 있나요?\nA. 예약 할인과 구글 리뷰 할인을 합쳐 총 할인을 받았어요. 시점에 따라 조건이 다를 수 있으니 예약 화면에서 확인하세요.",
+        text: `Q. 할인은 중복으로 받을 수 있나요?\nA. 예약 할인과 구글 리뷰 할인을 합쳐 ${
+          a.totalPct ? `총 ${a.totalPct}%를 ` : ""
+        }받았어요. 시점에 따라 조건이 다를 수 있으니 예약 화면에서 확인하세요.`,
       });
     }
     push({
