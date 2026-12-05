@@ -1124,7 +1124,7 @@
     add(compact);
     add(`${compact}여행`);
     add(`${compact}후기`);
-    [ "가격", "할인", "예약", "꿀팁", "위치" ].forEach((word) =>
+    [ "가격", "예약방법", "예약", "가는법", "코스", "할인", "꿀팁", "위치" ].forEach((word) =>
       add(compact + word)
     );
 
@@ -1139,6 +1139,8 @@
     if (input.company === "부부") add("신혼여행");
     if (month) add(`${month}여행`);
     if (season) add(`${season}여행`);
+    const longMinTag = input.notes.match(/(\d{1,3})\s*분\s*(?:이상|코스)/);
+    if (longMinTag) add(`${longMinTag[1]}분코스`);
     if (input.style === "value") {
       add("가성비여행");
       add("가성비숙소");
@@ -1415,23 +1417,102 @@
     return "2인";
   }
 
+  /* ---------- v3: 검색 키워드 제목 · 절차형 구성 ---------- */
+
+  function courseText(a) {
+    return a.longMin ? `${a.longMin}분 코스` : "기본 코스";
+  }
+
+  function conditionText(a) {
+    return (
+      [a.longMin ? `${a.longMin}분 이상` : "", a.partyMin ? `${a.partyMin}인 이상` : ""]
+        .filter(Boolean)
+        .join(" ") || "예약 조건"
+    );
+  }
+
+  function benefitLine(a) {
+    const parts = [];
+    if (a.airportFree) {
+      parts.push(`${conditionText(a)} 예약 시 공항 픽업이나 샌딩 1회 무료`);
+    }
+    if (a.reservePct && a.reviewPct && a.totalPct) {
+      parts.push(`예약 ${a.reservePct}%에 구글 리뷰 ${a.reviewPct}%를 더해 총 ${a.totalPct}% 할인`);
+    } else if (a.totalPct) {
+      parts.push(`예약하면 총 ${a.totalPct}% 할인`);
+    }
+    if (a.luggage || a.shower || a.scale) {
+      parts.push(`${facilityText(a)}까지 무료`);
+    }
+    if (!parts.length) {
+      parts.push("예약 전에 조건만 확인하면 그대로 따라갈 수 있는 곳");
+    }
+    return parts.join(", ");
+  }
+
+  function facilityText(a) {
+    return [a.luggage ? "짐 보관" : "", a.shower ? "샤워" : "", a.scale ? "저울" : ""]
+      .filter(Boolean)
+      .join("·");
+  }
+
   function checkinTitle(place, a, companion) {
-    if (a.lastDay && a.airportFree) {
-      return `${place} 다녀왔어요 | 여행 마지막 날, 공항 가기 전에 들른 곳`;
-    }
-    if (a.lastDay) {
-      return `${place} 다녀왔어요 | 여행 마지막 날 들른 ${companion.short} 코스`;
-    }
-    return `${place} 다녀왔어요 | ${companion.short} 여행에서 좋았던 것들`;
+    const head = [place, "가격", "예약방법"];
+    if (a.longMin) head.push(`${a.longMin}분 코스`);
+    const tail = [];
+    if (a.airportFree) tail.push("공항 무료 샌딩");
+    tail.push(a.lastDay ? `${companion.short} 여행 마지막 날 후기` : `${companion.short} 여행 후기`);
+    return `${head.join(" ")} | ${tail.join(" ")}`;
   }
 
   function valueTitle(place, a) {
-    const parts = [];
-    if (a.totalPct) parts.push(`${a.totalPct}% 할인 받고`);
-    if (a.airportFree) parts.push("공항 무료 샌딩까지");
-    if (parts.length) return `${place} ${parts.join(" ")} 이용한 후기`;
-    if (a.money.length) return `${place} 실제 비용·동선 정리 | ${a.money[0]}부터`;
-    return `${place} 가성비 정리 | 비용·동선·꿀팁 한눈에`;
+    const head = [place, "가격", "예약방법"];
+    if (a.airportFree) head.push("공항 무료샌딩");
+    if (a.totalPct) head.push(`${a.totalPct}% 할인`);
+    head.push("후기");
+    return head.join(" ");
+  }
+
+  function priceItems(a, totalLabel) {
+    const items = [];
+    items.push(
+      a.money.length ? `이용 금액 · ${a.money.join(", ")}` : "정가 · [최신 가격 확인 필요]"
+    );
+    items.push(
+      a.reservePct
+        ? `예약 할인 · ${a.reservePct}%`
+        : "예약 할인 · 예약 화면에서 조건 확인"
+    );
+    items.push(
+      a.reviewPct
+        ? `구글 리뷰 할인 · ${a.reviewPct}%`
+        : "리뷰 할인 · 현장에서 조건 확인"
+    );
+    items.push(
+      a.totalPct ? `적용 결과 · 총 ${a.totalPct}% 할인` : `적용 결과 · [최신 가격 확인 필요]`
+    );
+    if (a.airportFree) {
+      items.push(`공항 픽업·샌딩 · 1회 무료 (${conditionText(a)})`);
+    }
+    const facility = facilityText(a);
+    if (facility) items.push(`${facility} · 무료`);
+    items.push(`${totalLabel} · 약 [금액 확인]`);
+    return items;
+  }
+
+  function circledNumber(value) {
+    return ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"][value - 1] || `${value})`;
+  }
+
+  function staySteps(a) {
+    const steps = [];
+    steps.push("접수 · 예약 이름과 예약 내역 보여 주기");
+    if (a.luggage) steps.push("짐 보관 · 캐리어와 가방 맡기기");
+    if (a.shower) steps.push("샤워 · 여분 옷으로 갈아입기");
+    steps.push(`마사지 · ${courseText(a)} 받기`);
+    if (a.scale) steps.push("저울 · 캐리어 무게 재기");
+    steps.push(a.airportFree ? "샌딩 · 공항으로 출발" : "정리 · 짐 찾고 이동");
+    return steps;
   }
 
   function buildCheckinBlocks(input) {
@@ -1441,171 +1522,195 @@
     const platforms = input.platforms.length ? input.platforms : ["마이리얼트립"];
     const a = analyzeNotes(input.notes);
     const totalLabel = `${companionLabel(input)} 합계`;
+    const facility = facilityText(a);
     const blocks = [];
     const push = (block) => blocks.push(block);
+    let sectionNumber = 0;
+    const section = (title) => push({ type: "h2", text: `${++sectionNumber}. ${title}` });
 
     push({ type: "title", text: checkinTitle(place, a, companion) });
     push({ type: "meta", text: `${place} · ${visitText} · ${companion.short}` });
 
     push({
       type: "p",
-      text: `이번 여행에서 마음에 남은 곳 중 하나가 ${place}예요. ${
-        a.lastDay ? "여행 마지막 날, 공항으로 가는 길에 들렀는데" : `${visitText}에 다녀왔는데`
-      } ${companion.with} 다녀왔습니다.`,
+      text: `${place}는 ${visitText}, ${companion.with} 다녀온 곳이에요. 가격과 예약방법, 가는 방법, 현장 이용 순서까지 처음 가는 분이 이 글만 보고 그대로 따라갈 수 있게 정리했습니다.`,
     });
-
-    const purpose = purposeSentence(a);
-    if (purpose) {
-      push({ type: "p", text: purpose });
-    } else {
-      push({
-        type: "p",
-        text: "여행 전에 정보를 꽤 찾아봤는데 가격도 운영 시간도 흩어져 있더라고요. 그래서 다녀온 김에, 다음에 오실 분들이 한 번에 볼 수 있게 정리해 봅니다.",
-      });
-    }
-
-    if (a.discountChip || a.airportFree) {
-      const introBits = [];
-      if (a.reservePct && a.reviewPct && a.totalPct) {
-        introBits.push(
-          `할인은 예약 ${a.reservePct}%에 구글 리뷰 ${a.reviewPct}%를 더해 총 ${a.totalPct}%를 받았어요.`
-        );
-      } else if (a.totalPct) {
-        introBits.push(`예약하면서 총 ${a.totalPct}% 할인을 받았어요.`);
-      }
-      if (a.airportFree) introBits.push("공항 샌딩까지 무료로 해결한 것도 마음에 들었습니다.");
-      if (a.lastDay) introBits.push("마지막 날 일정에 비용까지 챙길 수 있었던 게 꽤 만족스러웠습니다.");
-      push({ type: "p", text: introBits.join(" ") });
-    }
-
-    push({ type: "h2", text: `📍 ${place} 기본 정보` });
-    push({
-      type: "quote",
-      text: [
-        placeLine(input, place),
-        "이용 시간 · 방문 전 확인 필요 (시즌마다 달라요)",
-        `예약 · ${platforms.join(" / ")} 사전 예약 추천`,
-        "준비물 · 수건, 여분 옷, 현금 소액",
-      ].join("\n"),
-    });
-
-    push({ type: "h2", text: "✨ 다녀와서 가장 좋았던 순간" });
+    push({ type: "p", text: `한 줄로 먼저 정리하면 ${benefitLine(a)}예요.` });
     push({
       type: "p",
       text: a.massageGood
-        ? "가장 좋았던 건 마사지가 끝나고 몸이 가벼워진 채로 공항으로 향한 순간이었어요."
-        : `가장 좋았던 건 ${place}에서 보낸 시간이었어요. 예상보다 오래 머물렀습니다.`,
-    });
-
-    const goodItems = [];
-    if (a.luggage || a.shower) goodItems.push("짐을 맡아 주셔서 마지막 날에도 손이 가벼웠어요");
-    if (a.rideTo) goodItems.push(`이동이 ${a.rideTo}분 만에 끝나서 시간이 넉넉했어요`);
-    if (a.cityPickup) goodItems.push("시내에서 픽업을 받아 이동이 편했어요");
-    if (!goodItems.length) {
-      goodItems.push(
-        "직원이 친절해서 처음 가도 어렵지 않았어요",
-        "생각보다 넓어서 사람이 많아도 답답하지 않았어요",
-        "주변에 함께 둘러볼 곳이 있어 하루 코스로 좋았어요"
-      );
-    }
-    push({ type: "list", items: goodItems.slice(0, 4) });
-
-    push({ type: "h2", text: "📷 사진 잘 나오는 포인트" });
-    push({
-      type: "p",
-      text: "입구와 대기 공간은 조명이 차분해서 사진이 잘 나왔어요. 마사지 중에는 찍을 수 없으니, 끝나고 여유 있게 남겨 두는 쪽을 추천합니다.",
-    });
-
-    push({ type: "h2", text: "🛁 시설과 서비스" });
-    push({
-      type: "p",
-      text: a.massageGood
-        ? `마사지는 ${a.longMin ? `${a.longMin}분이 짧게 느껴질 만큼 ` : ""}시원했어요.${
-            input.company === "부부" ? " 남편도 만족해했습니다." : ""
+        ? `그날은 공항까지 시간이 애매해서 예약했는데, 마사지가 끝나고 몸이 가벼운 채로 짐을 찾아 나오는 길이 참 좋았어요.${
+            input.company === "부부" ? " 남편도 마지막 날에 넣길 잘했다고 했습니다." : ""
           }`
-        : a.kindStaff
-        ? "직원분들이 친절했고, 필요한 안내를 먼저 해 주셔서 편했어요."
-        : "시설은 깔끔했고, 이용 순서를 안내해 주셔서 어렵지 않았어요.",
+        : `짐을 들고 다니지 않아도 되고, 마지막 날 남는 시간을 편하게 쓸 수 있었던 게 좋았습니다.`,
     });
-    if (a.facilitySentence) {
-      push({ type: "p", text: a.facilitySentence });
-    }
 
-    push({ type: "h2", text: "🚗 공항 가는 길" });
-    const rideParts = [];
-    if (a.rideSentence) rideParts.push(a.rideSentence);
-    if (a.airportFree) rideParts.push("공항 샌딩까지 챙겨 주셔서 마지막 날 시간 계산이 편했습니다.");
-    if (!rideParts.length) rideParts.push("숙소에서 출발해 도착하면 입구에서 예약 이름을 말하고 바로 들어가면 됩니다.");
-    push({ type: "p", text: rideParts.join(" ") });
+    push({ type: "h2", text: `📍 ${place} 한눈에 보는 기본 정보` });
+    const basic = [
+      placeLine(input, place),
+      `예약 · ${platforms.join(" / ")} 사전 예약`,
+      `코스 · ${courseText(a)}${
+        a.partyMin ? ` / ${a.partyMin}인 이상 예약 시 혜택` : ""
+      }`,
+      a.totalPct
+        ? `가격 · ${a.money.length ? a.money.join(", ") : "[최신 가격 확인 필요]"} (총 ${a.totalPct}% 할인 적용)`
+        : `가격 · ${a.money.length ? a.money.join(", ") : "[최신 가격 확인 필요]"}`,
+      a.airportFree ? `공항 혜택 · ${conditionText(a)} 예약 시 픽업 또는 샌딩 1회 무료` : "",
+      facility ? `편의 · ${facility.replace(/·/g, " / ")} 무료` : "",
+      "준비물 · 수건, 여분 옷, 소액 현금",
+    ].filter(Boolean);
+    push({ type: "quote", text: basic.join("\n") });
 
-    push({ type: "h2", text: "💰 비용과 할인" });
-    const costParts = [];
-    if (a.discountSentence) costParts.push(a.discountSentence);
-    if (a.airportSentence) costParts.push(a.airportSentence);
+    section(`${place} 가격과 할인 예약방법`);
     push({
       type: "p",
-      text: costParts.length
-        ? `${costParts.join(" ")} 결제 금액은 현장에서 확인했고, 시즌과 환율에 따라 달라질 수 있어요.`
-        : "현장에서 결제한 금액을 기준으로 적어 둡니다. 시즌과 환율에 따라 달라지니 예약 전에 최신 가격을 확인해 주세요.",
+      text: `예약은 ${platforms.join(", ")}에서 했어요. 날짜를 고르고 ${courseText(a)}로 인원을 맞춘 다음 결제하면 끝입니다.${
+        a.partyMin ? ` 인원은 ${a.partyMin}인 이상으로 잡아야 혜택이 붙습니다.` : ""
+      }`,
+    });
+    push({
+      type: "p",
+      text:
+        a.reservePct && a.reviewPct
+          ? `할인은 두 번 들어갑니다. 예약할 때 ${a.reservePct}%가 빠지고, 현장에서 구글 리뷰를 남기면 ${a.reviewPct}%를 더 받아요. 그래서 총 ${a.totalPct}%가 됐습니다.`
+          : a.totalPct
+          ? `예약하면서 총 ${a.totalPct}% 할인을 받았어요.`
+          : `예약 화면에 뜨는 할인 조건은 시즌마다 달라서, 결제 직전에 한 번 더 확인하는 게 좋아요.`,
+    });
+    push({
+      type: "p",
+      text: a.airportFree
+        ? `공항 픽업이나 샌딩을 무료로 받으려면 ${conditionText(a)} 조건을 채워야 합니다. 저는 ${
+            a.longMin ? `${a.longMin}분 코스 ` : ""
+          }${a.partyMin ? `${a.partyMin}인 ` : ""}예약으로 조건을 맞췄어요.`
+        : `무료 혜택 조건은 예약 전에 한 번 더 확인하세요. 같은 상품도 날짜에 따라 구성이 달라집니다.`,
+    });
+    push({
+      type: "p",
+      text: "예약 화면을 캡처해 두면 현장 접수할 때 확인이 빠릅니다.",
+    });
+
+    section("가는방법 — 무료 픽업과 공항 샌딩");
+    push({
+      type: "p",
+      text: a.cityPickup
+        ? `시내에서는 ${a.citySpot || "시내"}에서 무료 픽업이 되고, 숙소에서 바로 움직일 때는 택시가 편합니다.${
+            a.airportFree ? " 마지막 날은 공항 샌딩까지 함께 붙여요." : ""
+          }`
+        : `택시나 호텔 픽업을 이용하면 편합니다. 픽업 가능 여부는 예약할 때 확인하세요.`,
+    });
+    push({
+      type: "p",
+      text:
+        a.rideFrom && a.rideTo
+          ? `저는 택시로 이동했는데 ${a.rideFrom}분 거리를 ${a.rideTo}분 만에 도착했어요.${
+              a.oldCar ? " 차는 조금 오래된 편이었지만" : ""
+            } 기사님이 길을 잘 알아서 시간이 줄었습니다.`
+          : `이동 시간은 교통 상황에 따라 달라지니 비행기 시간은 넉넉하게 잡으세요.`,
+    });
+    push({
+      type: "p",
+      text: a.airportFree
+        ? "마지막 날 공항 샌딩은 예약할 때 미리 요청해야 해요. 그날 데스크에서 차량 시간을 다시 확인하면 됩니다."
+        : "마지막 날 이동은 체크아웃 시간과 함께 미리 정해 두면 편합니다.",
+    });
+    const goItems = [];
+    if (a.cityPickup) goItems.push(`시내 픽업 · ${a.citySpot || "시내"}에서 무료`);
+    if (a.rideFrom && a.rideTo) goItems.push(`택시 · ${a.rideFrom}분 거리를 ${a.rideTo}분에`);
+    if (a.airportFree) goItems.push(`공항 샌딩 · 예약 시 요청, ${conditionText(a)} 조건`);
+    if (!goItems.length) goItems.push("숙소 출발 · 비행기 시간보다 3시간 여유");
+    push({ type: "list", items: goItems });
+
+    section(`${courseText(a)} 가격과 혜택`);
+    push({
+      type: "p",
+      text: `${courseText(a)} 기준으로 실제로 쓴 비용과 혜택만 적었어요. 금액은 시즌과 환율에 따라 달라서 예약 화면에서 확인하는 게 정확합니다.`,
+    });
+    push({ type: "list", items: priceItems(a, totalLabel) });
+
+    section("현장 이용 순서 — 짐 보관부터 샌딩까지");
+    push({
+      type: "p",
+      text: "도착하면 이름을 말하고 예약 내역을 보여 주세요. 그다음은 이 순서로 움직이면 됩니다.",
     });
     push({
       type: "list",
-      items: [
-        a.money.length ? `메모에 적어 둔 금액 · ${a.money.join(", ")}` : "이용료 · [최신 가격 확인 필요]",
-        "이동비 · 왕복 기준 [금액 확인]",
-        `${totalLabel} · 약 [금액 확인]`,
-      ],
+      items: staySteps(a).map((step, index) => `${circledNumber(index + 1)} ${step}`),
+    });
+    push({
+      type: "p",
+      text: a.scale
+        ? "저울이 있어서 공항 가기 전에 캐리어 무게를 재볼 수 있었어요. 초과가 걱정될 때 꽤 유용합니다."
+        : "정리하는 시간까지 넉넉하게 잡아 두면 마지막 날 일정이 밀리지 않습니다.",
     });
 
-    push({ type: "h2", text: "🧳 예약 전에 알면 좋은 것" });
-    const tips = [];
-    if (a.longMin && a.partyMin) {
-      tips.push(`${a.longMin}분 이상 코스로 ${a.partyMin}인 이상 예약해야 공항 픽업·샌딩 무료 조건이 맞아요`);
-    } else if (a.partyMin) {
-      tips.push(`${a.partyMin}인 이상 예약 기준으로 혜택이 달라질 수 있어요`);
-    }
-    if (a.discountChip) {
-      tips.push("예약 할인과 구글 리뷰 할인은 예약 시점에 조건을 한 번 더 확인하세요");
-    }
-    if (a.luggage || a.shower) {
-      tips.push("짐 보관과 샤워가 되니 수건과 여분 옷을 챙기면 편해요");
-    }
-    if (!tips.length) {
-      tips.push(
-        "예약 화면을 캡처해 두면 입구에서 바로 확인돼요",
-        "수건·여분 옷은 하나씩 더 챙기면 편해요"
+    section(`${companion.short} 여행에서 좋았던 순간`);
+    push({
+      type: "p",
+      text: a.massageGood
+        ? `${a.longMin ? `${a.longMin}분이 짧게 느껴질 만큼 ` : ""}마사지가 시원했어요.${
+            input.company === "부부" ? " 남편도 만족해서 다음에 또 오자고 했습니다." : ""
+          }`
+        : `직원분들이 먼저 안내해 주셔서 처음 가도 어렵지 않았어요.`,
+    });
+    const goodItems = [];
+    if (a.luggage) goodItems.push("짐을 맡아 주셔서 마지막 날에도 손이 가벼웠어요");
+    if (a.rideTo) goodItems.push(`이동이 ${a.rideTo}분 만에 끝나서 시간이 넉넉했어요`);
+    if (a.cityPickup) goodItems.push("시내에서 픽업을 받아 이동이 편했어요");
+    if (a.kindStaff) goodItems.push("직원분들이 친절해서 처음 가도 편했어요");
+    if (!goodItems.length) {
+      goodItems.push(
+        "예약한 시간에 맞춰 바로 들어갈 수 있었어요",
+        "안내가 차분해서 처음 가도 어렵지 않았어요",
+        "마지막 날 동선에 넣기 좋았어요"
       );
     }
-    push({ type: "list", items: tips.slice(0, 4) });
+    push({ type: "list", items: goodItems.slice(0, 4) });
+    push({
+      type: "p",
+      text: "돌아와서 사진을 다시 보니 그날의 공기와 소리가 같이 떠오르더라고요. 다음에 온다면 같은 시간대에 조금 더 천천히 머물러 보고 싶습니다.",
+    });
 
-    push({ type: "h2", text: "⚠️ 솔직히 아쉬웠던 점" });
+    section("사진 남기기 좋은 자리");
+    push({
+      type: "p",
+      text: "입구와 대기 공간은 조명이 차분해서 사진이 잘 나왔어요. 마사지 중에는 찍을 수 없으니 끝나고 여유 있게 남겨 두는 쪽을 추천합니다.",
+    });
+    push({
+      type: "p",
+      text: "짐을 맡긴 뒤라 손이 가벼워서, 복도와 창가에서 남편 사진을 몇 장 찍어 줬습니다.",
+    });
+
+    section("실제로 아쉬웠던 점");
     push({
       type: "p",
       text: a.downsideSentence
         ? `${a.massageGood ? "마사지는 시원했지만, " : ""}${a.downsideSentence}`
-        : "사람이 몰리는 시간대에는 대기가 길어질 수 있어요. 오전 첫 타임을 노리거나 미리 예약하고 가는 쪽이 마음 편합니다.",
+        : "사람이 몰리는 시간대에는 대기가 길어질 수 있어요. 오전 첫 타임이나 미리 예약하는 쪽이 마음 편합니다.",
+    });
+    push({
+      type: "p",
+      text: "그래도 전체 일정에서 크게 불편했던 부분은 없었습니다.",
     });
 
-    push({ type: "h2", text: "👥 이런 분께 추천해요" });
+    section("이런 분께 추천해요");
     const recos = [];
     if (a.lastDay) recos.push("여행 마지막 날, 공항 가기 전 시간이 남는 분");
     if (a.luggage || a.shower) recos.push("체크아웃 후 짐 보관과 샤워를 함께 해결하고 싶은 분");
     recos.push(`${companion.short} 여행에서 조용히 쉬고 싶은 분`);
-    recos.push("사진 남기기를 좋아하는 분");
+    recos.push("가격과 예약 조건을 미리 알고 가고 싶은 분");
     push({ type: "list", items: recos.slice(0, 4) });
-
-    push({
-      type: "p",
-      text: "돌아와서 사진을 다시 보니, 그날의 공기와 소리가 같이 떠오르더라고요. 다음에 다시 온다면 같은 시간대에, 조금 더 천천히 머물러 보고 싶습니다.",
-    });
 
     push({ type: "h2", text: "❓ 자주 묻는 질문" });
     if (a.airportFree) {
       push({
         type: "p",
-        text: `Q. 공항 샌딩은 어떻게 무료로 받나요?\nA. ${
-          a.longMin ? `${a.longMin}분 이상 코스로 ` : ""
-        }${a.partyMin ? `${a.partyMin}인 이상 ` : ""}예약하면 공항 픽업이나 샌딩을 1회 무료로 받을 수 있어요. 저는 마지막 날 이 조건으로 예약했습니다.`,
+        text: `Q. 공항 샌딩은 어떻게 무료로 받나요?\nA. ${conditionText(a)} 예약하면 공항 픽업이나 샌딩을 1회 무료로 받을 수 있어요. 저는 마지막 날 이 조건으로 예약했습니다.`,
+      });
+    } else {
+      push({
+        type: "p",
+        text: `Q. 예약은 어디서 하나요?\nA. ${platforms.join(", ")}에서 날짜와 코스를 고르면 됩니다. 같은 상품도 날짜에 따라 가격이 달라서 두 곳은 비교해 보세요.`,
       });
     }
     push({
@@ -1622,7 +1727,7 @@
       type: "p",
       text: `Q. 얼마나 머물면 좋을까요?\nA. ${
         a.longMin
-          ? `마사지 ${a.longMin}분에 씻고 정리하는 시간까지 생각해 두 시간 반 정도를 잡으면 여유롭습니다.`
+          ? `${courseText(a)}에 씻고 정리하는 시간까지 더해 두 시간 반 정도를 잡으면 여유롭습니다.`
           : "마사지 시간에 씻고 정리하는 시간까지 더해 여유 있게 잡으세요."
       }`,
     });
@@ -1647,6 +1752,7 @@
     const platforms = input.platforms.length ? input.platforms : ["마이리얼트립"];
     const a = analyzeNotes(input.notes);
     const totalLabel = `${companionLabel(input)} 합계`;
+    const facility = facilityText(a);
     const blocks = [];
     const push = (block) => blocks.push(block);
     let sectionNumber = 0;
@@ -1655,110 +1761,114 @@
     push({ type: "title", text: valueTitle(place, a) });
     push({ type: "meta", text: `${place} · ${visitText} · ${companion.short}` });
 
-    const facilityChip = [a.luggage ? "짐 보관" : "", a.shower ? "샤워" : "", a.scale ? "저울" : ""].filter(Boolean).join("·");
-    let conclusion = `결론부터 말하면, ${place}는 ${
-      a.lastDay ? "여행 마지막 날" : "이번 여행"
-    } 코스로 만족스러웠어요.`;
-    const conclusionFacts = [];
-    if (a.airportFree) {
-      conclusionFacts.push(`${a.conditionPhrase} 공항 픽업·샌딩이 1회 무료예요`);
-    }
-    if (a.reservePct && a.reviewPct && a.totalPct) {
-      conclusionFacts.push(
-        `예약 ${a.reservePct}% + 구글 리뷰 ${a.reviewPct}%로 총 ${a.totalPct}%를 할인받았어요`
-      );
-    } else if (a.totalPct) {
-      conclusionFacts.push(`총 ${a.totalPct}% 할인을 받았어요`);
-    }
-    if (facilityChip) {
-      conclusionFacts.push(`${facilityChip}까지 무료라 공항 가기 전 시간을 아주 편하게 썼습니다`);
-    }
-    if (conclusionFacts.length) conclusion += ` ${conclusionFacts.join(". ")}.`;
-    push({ type: "p", text: conclusion });
+    push({
+      type: "p",
+      text: `결론부터 말하면 ${place}는 ${benefitLine(a)}예요.${
+        a.lastDay ? " 여행 마지막 날 동선에 넣으면 공항 이동까지 한 번에 정리됩니다." : ""
+      }`,
+    });
+    push({
+      type: "p",
+      text: `${a.lastDay ? "여행 마지막 날" : visitText}, ${companion.with} 다녀왔고 예약부터 공항 이동까지 실제 순서대로 적었습니다. 처음 가는 분은 그대로 따라 하면 됩니다.`,
+    });
 
     const summaryLines = [];
     if (input.placeAddress) summaryLines.push(`위치 · ${input.placeAddress}`);
+    summaryLines.push(`코스 · ${a.longMin ? `${a.longMin}분` : "기본"}${a.partyMin ? ` / ${a.partyMin}인 이상` : ""}`);
     if (a.discountChip) summaryLines.push(`할인 · ${a.discountChip}`);
-    if (a.airportFree) {
-      summaryLines.push(
-        `공항 혜택 · ${a.longMin ? `${a.longMin}분 이상 ` : ""}${a.partyMin ? `${a.partyMin}인 ` : ""}예약 시 픽업 또는 샌딩 1회 무료`
-      );
-    }
-    if (a.cityPickup) summaryLines.push(`시내 픽업 · ${a.citySpot || "시내"}에서 무료 픽업`);
-    if (facilityChip) summaryLines.push(`편의시설 · ${facilityChip.replace(/·/g, " / ")}`);
+    if (a.airportFree) summaryLines.push(`공항 · ${conditionText(a)} 예약 시 픽업·샌딩 1회 무료`);
+    if (a.cityPickup) summaryLines.push(`시내 픽업 · ${a.citySpot || "시내"}에서 무료`);
+    if (facility) summaryLines.push(`편의 · ${facility.replace(/·/g, " / ")} 무료`);
     if (a.rideFrom && a.rideTo) {
-      summaryLines.push(
-        `이동 · ${a.airportFree ? "시내→공항 " : ""}${a.rideFrom}분 거리를 ${a.rideTo}분에`
-      );
+      summaryLines.push(`이동 · ${a.rideFrom}분 거리를 ${a.rideTo}분에`);
     }
-    if (a.downsideSentence) {
-      const shortDown = /타월|빨래/.test(a.text)
-        ? "마사지 중 직원이 타월 빨래하러 자리를 비움"
-        : a.downsideSentence.replace(/^다만\s*/, "");
-      summaryLines.push(`아쉬운 점 · ${shortDown}`);
-    }
-    if (summaryLines.length >= 2) {
-      push({ type: "h2", text: "한눈에 보는 요약" });
-      push({ type: "quote", text: summaryLines.map((line) => `· ${line}`).join("\n") });
-    }
+    summaryLines.push(
+      `아쉬운 점 · ${
+        a.downsideSentence ? "마사지 중 직원이 자리를 비움" : "몰리는 시간대 대기"
+      }`
+    );
+    push({ type: "h2", text: "한눈에 보는 요약" });
+    push({ type: "quote", text: summaryLines.map((line) => `· ${line}`).join("\n") });
 
-    if (a.discountChip) {
-      section(`${place}, 어떻게 할인받고 예약할까?`);
-      push({
-        type: "p",
-        text: `${a.discountSentence} ${
-          a.airportFree ? `${a.conditionPhrase} 공항 픽업이나 샌딩 1회가 무료라, 마지막 날 일정이면 이 조건을 먼저 확인하는 게 좋습니다.` : ""
-        }`,
-      });
-      push({
-        type: "p",
-        text: "실제 결제 금액은 [최신 가격 확인 필요]로 두었고, 예약 화면에서 날짜별로 확인하실 수 있어요.",
-      });
-    } else {
-      section(`${place}, 예약은 어떻게 할까?`);
-      push({
-        type: "p",
-        text: `${visitText} 기준으로 예약하고 다녀왔어요. 성수기에는 날짜별 가격 차이가 크니, 예약 전에 같은 코스로 두세 곳을 비교해 보세요.`,
-      });
-    }
+    section(`${place} 가격과 할인 예약방법`);
+    push({
+      type: "p",
+      text: `예약은 ${platforms.join(", ")}에서 합니다. 날짜를 고르고 ${courseText(a)}로 인원을 맞춘 뒤 결제하면 끝이에요.${
+        a.partyMin ? ` 인원은 ${a.partyMin}인 이상이어야 혜택이 붙습니다.` : ""
+      }`,
+    });
+    push({
+      type: "p",
+      text:
+        a.reservePct && a.reviewPct
+          ? `할인은 두 단계입니다. 예약할 때 ${a.reservePct}%, 현장에서 구글 리뷰를 남기면 ${a.reviewPct}%가 더 빠져서 총 ${a.totalPct}%가 됩니다.`
+          : a.totalPct
+          ? `예약 단계에서 총 ${a.totalPct}% 할인을 받았어요.`
+          : `할인율은 시즌마다 달라집니다. 결제 직전에 예약 화면에서 확인하세요.`,
+    });
+    push({
+      type: "p",
+      text: `가격은 시즌과 환율에 따라 다르니, 제가 확인한 항목만 정리했습니다. 모르는 금액은 [최신 가격 확인 필요]로 두었어요.`,
+    });
+    push({ type: "list", items: priceItems(a, totalLabel) });
 
-    if (a.airportFree) {
-      section("공항 무료 샌딩, 조건은?");
-      const conditions = [];
-      if (a.longMin) conditions.push(`코스 ${a.longMin}분 이상`);
-      if (a.partyMin) conditions.push(`예약 인원 ${a.partyMin}인 이상`);
-      push({
-        type: "p",
-        text: `조건은 두 가지예요. ${conditions.join(", ") || "예약 조건"}입니다. 저희는 ${
-          a.partyMin ? `${a.partyMin}인으로 ` : ""
-        }${a.longMin ? `${a.longMin}분 코스를 ` : ""}잡아 픽업과 샌딩을 1회 무료로 받았습니다. 마지막 날 비행기 시간이 애매할 때 가장 실용적인 조합이에요.`,
-      });
-    }
+    section("가는방법 및 무료 픽업·샌딩 이용법");
+    push({
+      type: "p",
+      text: a.cityPickup
+        ? `시내에서는 ${a.citySpot || "시내"}에서 무료 픽업이 됩니다. 짐이 있으면 차에 함께 실어 두고 그대로 스파로 가면 돼요.`
+        : `시내 픽업이 되는지 예약 전에 확인하세요. 안 되면 택시가 가장 간단합니다.`,
+    });
+    push({
+      type: "p",
+      text:
+        a.rideFrom && a.rideTo
+          ? `택시로는 ${a.rideFrom}분 거리를 ${a.rideTo}분 만에 도착했어요.${
+              a.oldCar ? " 차는 조금 오래됐지만 " : " "
+            }기사님이 길을 잘 알아서 시간이 줄었습니다.`
+          : `이동 시간은 교통 상황에 따라 달라지니 비행기 시간은 넉넉하게 잡으세요.`,
+    });
+    const goCheck = [];
+    if (a.airportFree) goCheck.push("□ 예약할 때 공항 픽업 또는 샌딩 요청하기");
+    goCheck.push(`□ ${conditionText(a)} 조건 맞추기`);
+    if (a.cityPickup) goCheck.push(`□ 시내 픽업 지점 확인 (${a.citySpot || "숙소 근처"})`);
+    goCheck.push("□ 비행기 시간보다 2시간 이상 여유 두기");
+    push({ type: "list", items: goCheck });
 
-    if (facilityChip) {
-      section("짐 보관·샤워·저울까지 무료?");
-      push({
-        type: "p",
-        text: `${a.cityPickup ? `${a.citySpot || "시내"}에서 스파까지 무료 픽업이 되고, ` : ""}도착하면 ${facilityChip.replace(/·/g, ", ")}까지 쓸 수 있어요.${
-          a.luggage ? " 체크아웃 후 짐을 들고 다니지 않아도 되고," : ""
-        }${a.scale ? " 공항 가기 전에 짐 무게까지 재볼 수 있어서" : ""} 마지막 날 동선이 확 줄었습니다.`,
-      });
-    }
+    section(`${courseText(a)} 가격과 혜택`);
+    push({
+      type: "p",
+      text: `${courseText(a)} 기준으로 실제로 쓴 혜택만 적었습니다. 아래 항목 중 빠진 게 있으면 예약 화면에서 조건을 다시 보세요.`,
+    });
+    const benefitItems = [`코스 · ${courseText(a)}`];
+    if (a.airportFree) benefitItems.push(`공항 픽업·샌딩 · 1회 무료 (${conditionText(a)})`);
+    if (facility) benefitItems.push(`${facility.replace(/·/g, " / ")} · 무료`);
+    if (a.discountChip) benefitItems.push(`할인 · ${a.discountChip}`);
+    benefitItems.push(`결제 · ${a.money.length ? a.money.join(", ") : "[금액 확인]"}`);
+    push({ type: "list", items: benefitItems });
 
-    if (a.rideFrom && a.rideTo) {
-      section("이동은 얼마나 걸릴까?");
-      push({
-        type: "p",
-        text: `${a.airportFree ? "시내에서 공항까지 " : ""}${a.rideFrom}분 정도 걸리는 거리인데, ${a.oldCar ? "차는 조금 오래된 편이었지만 " : ""}택시 기사님이 ${a.rideTo}분 만에 데려다줬어요. 교통 상황에 따라 달라질 수 있으니 비행기 시간은 넉넉하게 잡으세요.`,
-      });
-    }
+    section("현장 이용 순서 체크리스트");
+    push({
+      type: "p",
+      text: "도착하면 이 순서대로 움직이면 됩니다. 접수할 때 예약 화면을 보여 주세요.",
+    });
+    push({
+      type: "list",
+      items: staySteps(a).map((step) => `□ ${step}`),
+    });
+    push({
+      type: "p",
+      text: a.scale
+        ? "저울이 있어서 공항 가기 전에 캐리어 무게를 잴 수 있었어요. 초과 수수료가 걱정되면 마지막에 꼭 재보세요."
+        : "정리 시간까지 20분 정도 여유를 두면 마지막 날 일정이 밀리지 않습니다.",
+    });
 
     section("실제로 아쉬웠던 점");
     push({
       type: "p",
       text: a.downsideSentence
         ? `${a.massageGood ? "마사지 자체는 시원했어요. 다만 " : ""}${a.downsideSentence} ${
-            a.longMin ? `${a.longMin}분 내내 이어지는 집중도를 기대한다면 참고하세요.` : ""
+            a.longMin ? `${a.longMin}분 내내 집중된 관리를 기대한다면 참고하세요.` : ""
           }`
         : "사람이 몰리는 시간대에는 대기가 길어질 수 있어요. 오전 첫 타임이나 예약 시간을 앞당기는 쪽이 마음 편합니다.",
     });
@@ -1766,7 +1876,7 @@
     section("가성비 총정리");
     push({
       type: "p",
-      text: `${companion.short} 기준으로 실제 들어간 항목만 정리했어요. 정확한 금액은 시즌과 환율에 따라 달라지니 예약 화면에서 확인하세요.`,
+      text: `${companion.short} 기준으로 실제 들어간 항목만 정리했습니다. 정확한 금액은 예약 화면에서 날짜별로 비교해 보세요.`,
     });
     const costItems = [];
     if (a.discountChip) costItems.push(`할인 · ${a.discountChip}`);
@@ -1774,13 +1884,15 @@
       a.money.length ? `이용 금액 · ${a.money.join(", ")}` : "이용 금액 · [최신 가격 확인 필요]"
     );
     if (a.airportFree) {
-      costItems.push(
-        `공항 픽업/샌딩 · 1회 무료 (${a.longMin ? `${a.longMin}분 이상 ` : ""}${a.partyMin ? `${a.partyMin}인` : "예약 조건"})`
-      );
+      costItems.push(`공항 픽업/샌딩 · 1회 무료 (${conditionText(a)})`);
     }
-    if (facilityChip) costItems.push(`${facilityChip} · 무료`);
+    if (facility) costItems.push(`${facility} · 무료`);
     costItems.push(`${totalLabel} · 약 [금액 확인]`);
     push({ type: "list", items: costItems });
+    push({
+      type: "p",
+      text: "무료 혜택은 예약 조건을 채워야 적용되니, 결제 전에 조건과 인원을 한 번 더 확인하세요.",
+    });
 
     push({ type: "h2", text: "❓ 자주 묻는 질문" });
     if (a.longMin || a.partyMin) {
@@ -1789,6 +1901,11 @@
         text: `Q. ${a.longMin ? `${a.longMin}분 미만이면 ` : "조건이 안 되면 "}공항 샌딩은 못 받나요?\nA. 무료 조건이 ${
           a.longMin ? `${a.longMin}분 이상 ` : ""
         }${a.partyMin ? `${a.partyMin}인 예약` : "예약"}이라, 짧은 코스는 예약 전에 별도로 확인해야 해요.`,
+      });
+    } else {
+      push({
+        type: "p",
+        text: "Q. 예약은 미리 해야 하나요?\nA. 현장 예약도 되지만 원하는 시간이 막힐 수 있어요. 하루 전에는 예약하는 편이 안전합니다.",
       });
     }
     if (a.discountChip) {
@@ -1848,30 +1965,44 @@
           .join(" / ")
       : "없음 (사진 GPS 미확인)";
 
+    const seoGuide = [
+      "[네이버 SEO·GEO 기본기 — 두 스타일 공통 필수]",
+      "- 제목: 검색자가 네이버 검색창에 실제로 입력할 키워드 조합을 제목 앞부분에 둡니다. '장소 + 가격 + 예약방법 + 가는방법(픽업·샌딩) + 구체적 숫자·혜택 + 후기' 순서로 붙입니다. 예) `나트랑 라임스파 가격 예약방법 공항 무료샌딩 40% 할인 후기`, `나트랑 라임스파 가격 예약방법 90분 코스 | 공항 무료 샌딩 부부 여행 후기`. '다녀왔어요', '좋았던 것들' 같은 감성·주관 제목은 금지합니다.",
+      "- 도입부: 첫 2~3문장 안에 메인 키워드(장소명)와 핵심 결론·혜택을 넣습니다(두괄식). 예) '나트랑 라임스파는 90분 코스로 2인 이상 예약하면 공항 샌딩이 1회 무료인 곳이에요.' 첫 문장에 장소명이 반드시 들어가야 합니다.",
+      "- 소제목: 번호 + 검색 키워드형(필요하면 질문형). `## 1. [장소] 가격과 할인 예약방법`, `## 2. 가는방법 및 무료 픽업·샌딩 이용법`, `## 3. 90분 코스 가격과 혜택`, `## 4. 현장 이용 순서`, `## 5. 실제로 아쉬웠던 점`, `## 6. 가성비 총정리`.",
+      "- 절차 순서 고정: (1) 예약방법·할인(사전할인·리뷰할인 조건) → (2) 가는방법(픽업·택시·소요시간) → (3) 코스·가격·혜택 → (4) 현장 이용 순서(접수·짐 보관·샤워·저울 등) → (5) 아쉬운 점 → (6) Q&A. 처음 가는 사람이 이 글만 보고 그대로 따라갈 수 있어야 합니다.",
+      "- 한 문단은 2~3줄 이내로 짧게 끊고, 문단 사이는 한 줄 띄웁니다(모바일 가독성).",
+      "- 분량은 공백 제외 1,500자 이상. 정보가 모자라면 예약 조건·이용 순서·준비물·주의할 점을 더 구체적으로 씁니다.",
+      "- 글 말미에 '## ❓ 자주 묻는 질문'으로 Q&A 3~4개. 예약 조건, 할인 중복 여부, 짐 보관, 공항까지 소요 시간 중에서 고릅니다.",
+      "- AI가 쓴 티 금지: '또한', '따라서', '결론적으로', '~라는 점에서' 같은 상투적 연결어와 '완벽한', '최고의', '놓치지 마세요' 같은 과도한 수식어를 쓰지 않습니다. 여행 메모 원문을 그대로 나열·복붙하지 않습니다.",
+      "- 사용자 메모의 숫자·퍼센트·조건·아쉬운 점은 하나도 빠뜨리지 말고 1인칭 실경험 문장으로 녹입니다. 예) '예약 20%에 구글 리뷰 20%를 더해 총 40%를 아꼈어요.', '90분 거리를 30분 만에 도착했어요.'",
+    ];
+
     const styleGuide = isValue
       ? [
-          "[글 스타일 — 가성비 꿀팁형 · '일상도 여행처럼' 공식]",
-          "- 제목: '[메인 키워드] + [실제 숫자·할인·결론]' 공식 한 줄. 예) 나트랑 라임스파 40% 할인 받고 공항 무료 샌딩까지 이용한 후기",
-          "- 도입부: 두괄식. 첫 문단 첫 문장에서 결론과 핵심 혜택을 먼저 말합니다. 바로 다음에 '## 한눈에 보는 요약' 인용 박스로 할인·무료 혜택·편의시설·이동·아쉬운 점을 '· 항목 · 내용' 형태로 한 줄씩 정리합니다.",
-          "- 소제목: 반드시 번호 + 질문형. '## 1. [키워드], 어떻게 할인받고 예약할까?', '## 2. 공항 무료 샌딩, 조건은?', '## 3. 짐 보관·샤워까지 무료?', '## 4. 이동은 얼마나 걸릴까?', '## 5. 실제로 아쉬웠던 점', '## 6. 가성비 총정리' 처럼 5~6개.",
-          "- 본문: 가격·할인 조건·시간 단축·꿀팁 위주. 감성 묘사는 최소화하고 숫자와 조건을 앞세운 짧은 문장을 씁니다. 실제 금액은 목록으로 정리합니다.",
-          "- 끝부분: '## ❓ 자주 묻는 질문'에 Q&A 4개(할인 조건, 공항 샌딩 조건, 짐 보관, 이동 시간).",
+          "[글 스타일 B — 가성비 꿀팁형]",
+          "- 제목: '장소 + 가격 + 예약방법 + 공항 무료샌딩 + 할인 숫자 + 후기'를 띄어쓰기로 압축한 키워드 나열형. 예) `나트랑 라임스파 가격 예약방법 공항 무료샌딩 40% 할인 후기`",
+          "- 구성: 두괄식 결론 → '## 한눈에 보는 요약' 인용 박스 → 위 공통 절차 순서 4~6개 섹션 → Q&A 4개.",
+          "- 요약 박스는 '· 항목 · 내용' 형태로 할인, 공항 혜택, 시내 픽업, 편의시설, 이동 시간, 아쉬운 점을 한 줄씩 정리합니다.",
+          "- 가격은 '정가 / 예약 할인 / 리뷰 할인 / 실제 결제'를 목록으로 비교하고, 확인하지 못한 금액은 '[최신 가격 확인 필요]'로 둡니다.",
+          "- 가는방법과 현장 이용 순서는 '□' 체크리스트로 적어 그대로 따라 할 수 있게 합니다.",
+          "- 감성 묘사는 최소화하고 숫자·조건·시간·동선 위주로 짧게 씁니다.",
         ]
       : [
-          "[글 스타일 — 체크인제이 정보+감성형]",
-          "- 제목: 숫자·할인을 앞세우지 않는 차분한 후기형. '다녀왔어요', '들른 곳'처럼 장면이 떠오르는 문장. 예) 나트랑 라임스파 다녀왔어요 | 여행 마지막 날, 공항 가기 전에 들른 곳",
-          "- 도입부: 그날의 장면, 간 이유, 함께 간 사람과의 분위기를 담백한 구어체 2~3문단으로. 결론을 첫 문장에 몰지 않습니다.",
-          "- 소제목: 이모지 + 감성 문구. '## ✨ 다녀와서 가장 좋았던 순간', '## 📷 사진 잘 나오는 포인트', '## 🛁 시설과 서비스', '## 🚗 공항 가는 길', '## 💰 비용과 할인', '## 🧳 예약 전에 알면 좋은 것', '## ⚠️ 솔직히 아쉬웠던 점', '## 👥 이런 분께 추천해요'.",
-          "- 본문: 좋았던 순간과 분위기를 먼저 쓰고 정보를 그 뒤에 자연스럽게 붙입니다. 목록은 3~4개까지만, 나머지는 문장으로.",
-          "- 끝부분: '## ❓ 자주 묻는 질문' Q&A 3개.",
+          "[글 스타일 A — 체크인제이 정보+감성형]",
+          "- 제목: 검색 키워드를 앞부분에 두되, 끝에 동행·코스 장면을 한 조각 붙입니다. 예) `나트랑 라임스파 가격 예약방법 90분 코스 | 공항 무료 샌딩 부부 여행 후기`",
+          "- 구성: 위 공통 절차 순서를 그대로 지키고, '현장 이용 순서' 뒤에 '## 5. [동행] 여행에서 좋았던 순간', '## 6. 사진 남기기 좋은 자리'를 넣어 경험·분위기·동행 에피소드 비중을 높입니다.",
+          "- 소제목은 번호 + 이모지 한 개(📍 ✨ 📷 🚗 💰 ⚠️ ❓)까지 허용합니다. 감성 문구를 붙여도 검색 키워드는 유지합니다.",
+          "- 목록은 3~4개까지만 쓰고 나머지는 문장으로 풉니다. 담백한 구어체 1인칭으로, 그날의 장면과 함께 간 사람과의 대화를 한두 문장 넣습니다.",
+          "- 그래도 가격·예약 조건·이용 순서 정보는 B만큼 구체적으로 넣습니다(감성만 있는 글 금지).",
         ];
 
     const rules = [
       "[규칙]",
       "1. 담백한 구어체 1인칭. '최고', '인생샷', '강력추천' 같은 광고 문구는 쓰지 않습니다.",
       "2. 여행 메모는 절대 그대로 나열하거나 복붙하지 않습니다. '다녀와서 메모해 둔 것', '메모 정리' 같은 메모 섹션을 만들지 마세요.",
-      "3. 메모의 사실(방문 목적, 할인·무료 혜택, 시설, 이동 시간, 불편했던 점)은 도입부·동선·비용·아쉬운 점·Q&A 안에 1인칭 경험담 문장으로 풀어 넣습니다. 메모 한 줄이 최소 한 문단 안에서 자연스럽게 녹아야 합니다.",
-      "4. 메모 문장을 그대로 인용하지 말고 구어체로 다시 쓰되, 숫자·퍼센트·조건(예: '90분 이상 2인', '40% 할인')은 바꾸지 말고 그대로 살립니다.",
+      "3. 메모의 사실(방문 목적, 할인·무료 혜택, 시설, 이동 시간, 불편했던 점)은 예약방법·가는방법·이용 순서·아쉬운 점·Q&A 안에 1인칭 경험담 문장으로 풀어 넣습니다. 메모 한 줄이 최소 한 문단 안에서 자연스럽게 녹아야 합니다.",
+      "4. 메모 문장을 그대로 인용하지 말고 구어체로 다시 쓰되, 숫자·퍼센트·조건(예: '90분 이상 2인', '40% 할인', '50분 거리를 30분')은 바꾸지 말고 그대로 살립니다.",
       "5. 메모에 없는 가격·영업시간·시설은 단정하지 말고 '[최신 정보 확인 필요]'로 표시합니다.",
       "6. 두 스타일은 제목·도입부·소제목·문단 구성·말투가 확연히 달라야 합니다. 위 스타일 지시를 그대로 따르세요.",
       "7. 소제목은 '## '로 시작하고, 목록은 '- ', 인용 박스는 '> '로 표시합니다.",
@@ -1879,11 +2010,12 @@
       "9. 첫 줄은 '제목: '으로 시작하고, 마지막 본문 줄은 '글·사진 © 체크인제이'입니다.",
       "10. 본문이 끝나면 '---TAGS---' 한 줄을 넣고, 그 아래에 태그 30개를 쉼표로 구분해 한 줄로 씁니다.",
       "11. 이모지·특수문자는 과하지 않게, 문단 사이는 한 줄씩 띄웁니다.",
-      "12. 분량은 공백 포함 1,500~1,900자.",
+      "12. 분량은 공백 제외 1,500자 이상(스타일 A는 1,800자 안팎까지 허용). 짧으면 절차·조건·수치를 더 구체적으로 씁니다.",
+      "13. Q&A는 반드시 'Q. 질문' 다음 줄 'A. 답변' 형태로 3~4개 넣습니다.",
     ];
 
     return [
-      "당신은 한국 여행 블로그 '체크인제이' 스타일로 글을 쓰는 작가입니다.",
+      "당신은 한국 여행 블로그 '체크인제이' 스타일로 글을 쓰는 작가입니다. 네이버 검색 상위노출을 노리는 여행 정보성 후기를 씁니다.",
       "아래 조건으로 네이버 블로그에 바로 붙여넣을 수 있는 여행 글을 써 주세요.",
       "",
       "[입력]",
@@ -1895,6 +2027,8 @@
       `- 글 스타일: ${isValue ? "가성비 꿀팁형" : "체크인제이 정보+감성형"}`,
       `- 제휴 플랫폼: ${input.platforms.length ? input.platforms.join(", ") : "없음"}`,
       `- 여행 메모(실제 경험, 본문에 자연스럽게 녹여 쓸 것): ${input.notes || "없음"}`,
+      "",
+      ...seoGuide,
       "",
       ...styleGuide,
       "",
