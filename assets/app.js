@@ -900,9 +900,12 @@
       source.match(/\/maps\/place\/([^/@?]+)/i) || source.match(/\/place\/([^/@?]+)/i);
     if (placeMatch) name = decodeMapName(placeMatch[1]);
     if (!name) {
-      const qMatch = source.match(/[?&]q=([^&]+)/i);
+      const qMatch = source.match(/[?&](?:q|query)=([^&]+)/i);
       if (qMatch) name = decodeMapName(qMatch[1]);
     }
+
+    // 좌표만 들어 있는 링크(?query=12.2,109.1)는 이름으로 쓰지 않습니다.
+    if (/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(name)) name = "";
 
     // 장소 핀(!3d/!4d) 좌표를 우선 쓰고, 없으면 지도 중심(@lat,lng) 좌표를 씁니다.
     let lat = null;
