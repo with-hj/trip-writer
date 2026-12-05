@@ -3102,6 +3102,27 @@
     return value || safeText(text).replace(/\*\*/g, "");
   }
 
+  // 긴 문장은 가운데 가까운 쉼표에서 두 덩이로 나눠 모바일 줄 수를 줄입니다.
+  function splitLongSentence(sentence, max = 85) {
+    const text = safeText(sentence);
+    if (text.length <= max) return [text];
+    const commas = [];
+    const re = /,\s+/g;
+    let match = re.exec(text);
+    while (match) {
+      commas.push(match.index);
+      match = re.exec(text);
+    }
+    if (!commas.length) return [text];
+    const target = text.length / 2;
+    const cut = commas.reduce(
+      (best, index) => (Math.abs(index - target) < Math.abs(best - target) ? index : best),
+      commas[0]
+    );
+    if (cut < 25 || text.length - cut < 25) return [text];
+    return [text.slice(0, cut + 1).trim(), text.slice(cut + 2).trim()];
+  }
+
   // 긴 문단을 1~2문장 단위로 잘라 모바일 가독성을 맞춥니다.
   function splitLongParagraphs(blocks) {
     const out = [];
@@ -3128,16 +3149,18 @@
         buffer = "";
       };
       sentences.forEach((sentence) => {
-        const piece = safeText(sentence);
-        if (!piece) return;
-        const next = buffer ? `${buffer} ${piece}` : piece;
-        const sentenceCount = (next.match(/[.!?。]/g) || []).length;
-        if (buffer && (sentenceCount > 2 || stripBold(next).length > 90)) {
-          flush();
-          buffer = piece;
-        } else {
-          buffer = next;
-        }
+        splitLongSentence(sentence).forEach((pieceRaw) => {
+          const piece = safeText(pieceRaw);
+          if (!piece) return;
+          const next = buffer ? `${buffer} ${piece}` : piece;
+          const sentenceCount = (next.match(/[.!?。]/g) || []).length;
+          if (buffer && (sentenceCount > 2 || stripBold(next).length > 88)) {
+            flush();
+            buffer = piece;
+          } else {
+            buffer = next;
+          }
+        });
       });
       flush();
     });
