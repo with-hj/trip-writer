@@ -606,6 +606,19 @@
 
   const CITY_KEYS = Object.keys(CITY_EN).sort((a, b) => b.length - a.length);
 
+  // 한국어로 부르는 해외 체인·브랜드 이름도 영문으로 바꿔 같이 찾습니다.
+  const BRAND_EN = {
+    "노보텔": "Novotel", "이비스": "ibis", "소피텔": "Sofitel", "풀만": "Pullman",
+    "메리어트": "Marriott", "셰라톤": "Sheraton", "쉐라톤": "Sheraton", "힐튼": "Hilton",
+    "하얏트": "Hyatt", "인터컨티넨탈": "InterContinental", "르메르디앙": "Le Meridien",
+    "리츠칼튼": "Ritz-Carlton", "포시즌스": "Four Seasons", "만다린": "Mandarin",
+    "반얀트리": "Banyan Tree", "식스센스": "Six Senses", "아만": "Aman",
+    "빈펄": "Vinpearl", "무엉탄": "Muong Thanh", "하바나": "Havana",
+    "라임스파": "Lime Spa", "스타벅스": "Starbucks", "맥도날드": "McDonald's",
+    "하이랜드커피": "Highlands Coffee", "콩카페": "Cong Caphe",
+  };
+  const BRAND_KEYS = Object.keys(BRAND_EN).sort((a, b) => b.length - a.length);
+
   // 이름만으로는 어느 업체인지 가릴 수 없는 흔한 낱말은 브랜드 낱말로 치지 않습니다.
   const GENERIC_PLACE_WORDS = new Set([
     "spa", "hotel", "resort", "massage", "restaurant", "cafe", "coffee", "beach", "bar",
@@ -626,6 +639,12 @@
     CITY_KEYS.forEach((ko) => {
       if (result.includes(ko)) {
         result = result.split(ko).join(` ${CITY_EN[ko]} `);
+        changed = true;
+      }
+    });
+    BRAND_KEYS.forEach((ko) => {
+      if (result.includes(ko)) {
+        result = result.split(ko).join(` ${BRAND_EN[ko]} `);
         changed = true;
       }
     });
@@ -703,22 +722,37 @@
   function uniquePlaces(items) {
     const seen = new Set();
     return items.filter((item) => {
-      const key = `${safeText(item.name).toLowerCase()}|${Math.round(item.lat * 1000)}|${Math.round(item.lon * 1000)}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
+      const name = safeText(item.name).toLowerCase();
+      const display = safeText(item.display_name).toLowerCase();
+      // 같은 곳이 두 API에서 이름만 조금 다르게 오는 경우가 많아 주소+좌표로 함께 걸러냅니다.
+      const byText = display || name;
+      const byPoint = `${name}|${Math.round(item.lat * 1000)}|${Math.round(item.lon * 1000)}`;
+      if (seen.has(byText) || seen.has(byPoint)) return false;
+      seen.add(byText);
+      seen.add(byPoint);
       return true;
     });
   }
 
+  function foldText(value) {
+    // 베트남어 등 발음기호가 붙은 지명도 같은 이름으로 비교합니다. (Đà Nẵng = Da Nang)
+    return safeText(value)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/gi, "d")
+      .toLowerCase();
+  }
+
   function placeScore(item, tokens, city) {
-    const haystack = `${item.name} ${item.display_name}`.toLowerCase();
+    const haystack = foldText(`${item.name} ${item.display_name}`);
     let score = 0;
     tokens.forEach((token) => {
-      if (haystack.includes(token.toLowerCase())) score += 3;
+      if (haystack.includes(foldText(token))) score += 3;
     });
     if (city) {
-      if (haystack.includes(city.en.toLowerCase())) score += 1;
-      if (haystack.includes(city.ko.toLowerCase())) score += 1;
+      // 같은 이름의 다른 도시 업체(예: 인도 'Lime spa')를 우리 도시 결과로 보여 주지 않습니다.
+      const inCity = haystack.includes(foldText(city.en)) || haystack.includes(foldText(city.ko));
+      score += inCity ? 1 : -4;
     }
     return score;
   }
@@ -733,6 +767,12 @@
     const city = detectCityName(query);
     const tokens = contentTokens(query, city);
     const english = toEnglishQuery(query);
+    const englishTokens = english
+      ? contentTokens(english, null).filter(
+          (token) => !city || !city.en.toLowerCase().split(/\s+/).includes(token.toLowerCase())
+        )
+      : [];
+    const scoreTokens = [...tokens, ...englishTokens];
 
     const first = await Promise.allSettled([nominatimSearch(query), photonSearch(query)]);
     let anyOk = first.some((result) => result.status === "fulfilled");
@@ -750,14 +790,14 @@
           ...second.filter((result) => result.status === "fulfilled").flatMap((result) => result.value),
         ]);
       }
-      const wanted = ((city && city.en) || query).toLowerCase();
+      const wanted = foldText((city && city.en) || query);
       const cityItems = items
         .filter((item) => {
-          const haystack = item.display_name.toLowerCase();
+          const haystack = foldText(item.display_name);
           if (haystack.includes(wanted)) return true;
           if (!city) return false;
           // 같은 이름의 국내 업체(예: 안산 '나트랑' 팬션)보다 현지 도시를 먼저 보여 줍니다.
-          return haystack.includes(city.ko) && !/대한민국|south korea/i.test(haystack);
+          return haystack.includes(foldText(city.ko)) && !/대한민국|south korea|korea/i.test(item.display_name);
         })
         .sort((a, b) => Number(isAdminPlace(b)) - Number(isAdminPlace(a)))
         .slice(0, 4);
@@ -766,12 +806,12 @@
 
     const required = 3;
     let matched = items
-      .map((item) => ({ item, score: placeScore(item, tokens, city) }))
+      .map((item) => ({ item, score: placeScore(item, scoreTokens, city) }))
       .filter((entry) => entry.score >= required)
       .sort((a, b) => b.score - a.score)
       .map((entry) => entry.item);
 
-    // 원본 쿼리로 못 찾으면, 도시 이름만 영문으로 바꿔 한 번 더 (예: 라임스파 나트랑 → 라임스파 Nha Trang)
+    // 원본 쿼리로 못 찾으면, 도시·브랜드 이름을 영문으로 바꿔 한 번 더 (예: 라임스파 나트랑 → Lime Spa Nha Trang)
     if (!matched.length && english) {
       const second = await Promise.allSettled([nominatimSearch(english), photonSearch(english)]);
       anyOk = anyOk || second.some((result) => result.status === "fulfilled");
@@ -780,7 +820,7 @@
         ...second.filter((result) => result.status === "fulfilled").flatMap((result) => result.value),
       ]);
       matched = items
-        .map((item) => ({ item, score: placeScore(item, tokens, city) }))
+        .map((item) => ({ item, score: placeScore(item, scoreTokens, city) }))
         .filter((entry) => entry.score >= required)
         .sort((a, b) => b.score - a.score)
         .map((entry) => entry.item);
