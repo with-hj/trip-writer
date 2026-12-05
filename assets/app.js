@@ -428,7 +428,7 @@
       apply.addEventListener("click", () => {
         placeInput.value = loc.label;
         state.placeAutoFilled = true;
-        state.placeAddress = loc.area || "";
+        state.placeAddress = cleanAreaText(loc.area, loc.label);
         showPlaceAddress();
         renderLocations();
         toast("장소를 채웠어요. 필요하면 다듬어 주세요.");
@@ -437,6 +437,34 @@
       row.append(body, apply);
       locListEl.appendChild(row);
     });
+  }
+
+  /* 주소에서 큰 위치(시·구·국가)만 남깁니다.
+     Nominatim·AI가 'Vfruit 냐짱' 같은 주변 상호나 '~ 근처'를 섞어 주면
+     초안 본문에 엉뚱한 가게 이름이 들어가므로, 채우는 단계에서 잘라냅니다. */
+  const AREA_BUSINESS_WORDS = /(카페|cafe|coffee|마트|mart|식당|restaurant|상점|shop|store|과일|fruit|편의점|약국|pharmacy)/i;
+
+  function cleanAreaText(raw, place = "") {
+    const source = safeText(raw).replace(/\([^)]*\)/g, " ");
+    if (!source) return "";
+    const placeFold = foldText(place);
+    const parts = source
+      .split(/[,，/|·]+|\s+-\s+/)
+      .map((part) => part.replace(/\s+/g, " ").trim())
+      .filter(Boolean)
+      .filter(
+        (part) =>
+          !/(근처|옆|앞|뒤|건너편|인접|인근|맞은편|near|next to|opposite)/i.test(part)
+      )
+      .filter((part) => !AREA_BUSINESS_WORDS.test(part))
+      .filter((part) => {
+        if (!placeFold) return true;
+        const folded = foldText(part);
+        // 장소명은 이미 '장소' 칸에 있으니 주소에서는 뺍니다.
+        return folded !== placeFold && !folded.includes(placeFold);
+      });
+    // 시·구·국가처럼 뒤쪽의 큰 단위만 남기고, 앞쪽 주소 조각은 과감히 버립니다.
+    return parts.slice(-3).join(", ");
   }
 
   async function reverseGeocode(lat, lon) {
@@ -467,18 +495,30 @@
           address.village ||
           "";
         const city =
-          address.city || address.town || address.village || address.county || "";
+          address.city ||
+          address.town ||
+          address.village ||
+          address.municipality ||
+          address.county ||
+          "";
+        // 상호·건물명(primary)은 장소 이름으로만 쓰고, 주소는 행정구역만 모읍니다.
         const areaParts = Array.from(
           new Set(
-            [address.suburb || address.neighbourhood, city, address.country].filter(
-              Boolean
-            )
+            [
+              address.suburb ||
+                address.neighbourhood ||
+                address.quarter ||
+                address.city_district,
+              city,
+              address.state || address.province,
+              address.country,
+            ].filter(Boolean)
           )
         );
         const label = [primary, city && city !== primary ? city : ""]
           .filter(Boolean)
           .join(" ");
-        if (label) return { label, area: areaParts.join(", ") };
+        if (label) return { label, area: cleanAreaText(areaParts.join(", "), label) };
       }
     } catch (error) {
       /* fall through */
@@ -493,9 +533,10 @@
       if (response.ok) {
         const data = await response.json();
         const label = data.locality || data.city || data.principalSubdivision || "";
-        const area = [data.city, data.principalSubdivision, data.countryName]
-          .filter(Boolean)
-          .join(", ");
+        const area = cleanAreaText(
+          [data.city, data.principalSubdivision, data.countryName].filter(Boolean).join(", "),
+          label
+        );
         if (label) return { label, area };
       }
     } catch (error) {
@@ -866,7 +907,7 @@
 
   function fillPlace(name, address, extra = {}) {
     placeInput.value = name;
-    state.placeAddress = safeText(address);
+    state.placeAddress = cleanAreaText(address, name);
     state.placeHours = safeText(extra.hours);
     state.placeNote = safeText(extra.note);
     state.placeAutoFilled = true;
@@ -1478,9 +1519,10 @@
   });
 
   function readForm() {
+    const place = safeText(placeInput.value);
     return {
-      place: safeText(placeInput.value),
-      placeAddress: state.placeAddress,
+      place,
+      placeAddress: cleanAreaText(state.placeAddress, place),
       placeHours: state.placeHours,
       placeNote: state.placeNote,
       visit: getVisitValue(),
@@ -2397,8 +2439,24 @@
      6. AI prompt + API call
      ============================================================ */
 
+  function memoNumberTokens(text) {
+    const source = safeText(text);
+    if (!source) return [];
+    const found =
+      source.match(/\d{1,3}(?:,\d{3})*\s*(?:%|퍼센트|분|시간|인|명|동|원|달러|엔|바트|회|개)/g) || [];
+    const tokens = [];
+    found.forEach((token) => {
+      const value = token.replace(/\s+/g, "");
+      if (!tokens.includes(value)) tokens.push(value);
+    });
+    return tokens.slice(0, 20);
+  }
+
   function buildPrompt(input) {
     const isValue = input.style === "value";
+    const place = safeText(input.place) || "이 장소";
+    const company = safeText(input.company) || "동행";
+    const address = cleanAreaText(input.placeAddress, place);
     const coordsText = input.coords.length
       ? input.coords
           .map(
@@ -2412,7 +2470,9 @@
       "[네이버 SEO·GEO 기본기 — 두 스타일 공통 필수]",
       "- 제목: 검색자가 네이버 검색창에 실제로 입력할 키워드 조합을 제목 앞부분에 둡니다. '장소 + 가격 + 예약방법 + 가는방법(픽업·샌딩) + 구체적 숫자·혜택 + 후기' 순서로 붙입니다. 예) `나트랑 라임스파 가격 예약방법 공항 무료샌딩 40% 할인 후기`, `나트랑 라임스파 가격 예약방법 90분 코스 | 공항 무료 샌딩 부부 여행 후기`. '다녀왔어요', '좋았던 것들' 같은 감성·주관 제목은 금지합니다.",
       "- 도입부: 첫 2~3문장 안에 메인 키워드(장소명)와 핵심 결론·혜택을 넣습니다(두괄식). 예) '나트랑 라임스파는 90분 코스로 2인 이상 예약하면 공항 샌딩이 1회 무료인 곳이에요.' 첫 문장에 장소명이 반드시 들어가야 합니다.",
-      "- 소제목: 번호 + 검색 키워드형(필요하면 질문형). `## 1. [장소] 가격과 할인 예약방법`, `## 2. 가는방법 및 무료 픽업·샌딩 이용법`, `## 3. 90분 코스 가격과 혜택`, `## 4. 현장 이용 순서`, `## 5. 실제로 아쉬웠던 점`, `## 6. 가성비 총정리`.",
+      "- 소제목: 번호 + 검색 키워드형(필요하면 질문형). `## 1. " +
+        place +
+        " 가격과 할인 예약방법`, `## 2. 가는방법 및 무료 픽업·샌딩 이용법`, `## 3. 90분 코스 가격과 혜택`, `## 4. 현장 이용 순서`, `## 5. 실제로 아쉬웠던 점`, `## 6. 가성비 총정리`. 대괄호 빈칸 대신 실제 장소명을 그대로 씁니다.",
       "- 절차 순서 고정: (1) 예약방법·할인(사전할인·리뷰할인 조건) → (2) 가는방법(픽업·택시·소요시간) → (3) 코스·가격·혜택 → (4) 현장 이용 순서(접수·짐 보관·샤워·저울 등) → (5) 아쉬운 점 → (6) Q&A. 처음 가는 사람이 이 글만 보고 그대로 따라갈 수 있어야 합니다.",
       "- 한 문단은 2~3줄 이내로 짧게 끊고, 문단 사이는 한 줄 띄웁니다(모바일 가독성).",
       "- 분량은 공백 제외 1,500자 이상. 정보가 모자라면 예약 조건·이용 순서·준비물·주의할 점을 더 구체적으로 씁니다.",
@@ -2434,7 +2494,9 @@
       : [
           "[글 스타일 A — 체크인제이 정보+감성형]",
           "- 제목: 검색 키워드를 앞부분에 두되, 끝에 동행·코스 장면을 한 조각 붙입니다. 예) `나트랑 라임스파 가격 예약방법 90분 코스 | 공항 무료 샌딩 부부 여행 후기`",
-          "- 구성: 위 공통 절차 순서를 그대로 지키고, '현장 이용 순서' 뒤에 '## 5. [동행] 여행에서 좋았던 순간', '## 6. 사진 남기기 좋은 자리'를 넣어 경험·분위기·동행 에피소드 비중을 높입니다.",
+          "- 구성: 위 공통 절차 순서를 그대로 지키고, '현장 이용 순서' 뒤에 '## 5. " +
+            company +
+            " 여행에서 좋았던 순간', '## 6. 사진 남기기 좋은 자리'를 넣어 경험·분위기·동행 에피소드 비중을 높입니다.",
           "- 소제목은 번호 + 이모지 한 개(📍 ✨ 📷 🚗 💰 ⚠️ ❓)까지 허용합니다. 감성 문구를 붙여도 검색 키워드는 유지합니다.",
           "- 목록은 3~4개까지만 쓰고 나머지는 문장으로 풉니다. 담백한 구어체 1인칭으로, 그날의 장면과 함께 간 사람과의 대화를 한두 문장 넣습니다.",
           "- 그래도 가격·예약 조건·이용 순서 정보는 B만큼 구체적으로 넣습니다(감성만 있는 글 금지).",
@@ -2444,13 +2506,17 @@
       .split(/\n+/)
       .map((line) => line.replace(/^[\s\-•·*]+/, "").trim())
       .filter(Boolean);
+    const memoTokens = memoNumberTokens(input.notes);
 
     const rules = [
       "[규칙]",
       "1. 담백한 구어체 1인칭. '최고', '인생샷', '강력추천' 같은 광고 문구는 쓰지 않습니다.",
       "2. 여행 메모는 절대 그대로 나열하거나 복붙하지 않습니다. '다녀와서 메모해 둔 것', '메모 정리' 같은 메모 섹션을 만들지 마세요.",
-      "3. [가장 중요] 메모에 적힌 사실은 단 하나도 빠뜨리지 않습니다. 쓰기 전에 메모를 항목별로 나눠 확인하세요. 방문 목적, 할인율·퍼센트, 금액, 코스 시간·인원 조건, 무료 혜택(픽업·샌딩·짐 보관·샤워·저울 등), 이동 시간, 불편했던 점을 전부 예약방법·가는방법·이용 순서·가격·아쉬운 점·Q&A 안에 1인칭 문장으로 넣습니다. 메모 항목이 하나라도 본문에서 빠지면 실패입니다.",
-      "4. 숫자·퍼센트·조건은 표현만 다듬고 값은 그대로 살립니다. 예) '예약 할인 20% + 구글 리뷰 20% = 총 40% 할인', '90분 이상 2인 이상', '50분 거리를 30분', '저울 있어서 짐 무게 잼'. 퍼센트 합계가 맞는지 계산도 확인하세요.",
+      "3. [가장 중요 · 메모 보존] 메모는 참고 자료가 아니라, 본문에 반드시 들어가야 하는 '사실 목록'입니다. 아래 순서대로 처리하세요.",
+      "   ① 메모를 한 줄씩 끊어 읽고, 각 줄에서 숫자·퍼센트, 조건(코스 시간·인원), 무료 혜택(픽업·샌딩·짐 보관·샤워·저울), 이동 시간, 금액, 불편했던 점을 표시합니다.",
+      `   ② 표시한 항목을 본문의 해당 자리에 1인칭 문장으로 넣습니다. 할인·예약 조건 → '${place} 가격과 할인 예약방법', 픽업·택시·이동 → '가는방법', 짐·샤워·저울 → '현장 이용 순서', 불편함 → '실제로 아쉬웠던 점'.`,
+      "   ③ 다 쓰고 나서 메모의 숫자·퍼센트·고유 단어가 본문에 남아 있는지 하나씩 대조합니다. 하나라도 빠졌으면 그 섹션에 문장을 더해 다시 출력하세요.",
+      "4. 숫자·퍼센트·고유 단어는 요약하지 말고 값과 단어를 그대로 씁니다. 예) '20%', '40%', '30분', '저울'. '적당히 할인받았다', '금방 도착했다'처럼 숫자를 뭉뚱그리는 표현은 금지입니다. 퍼센트는 합계 계산도 맞춰 보세요.",
       "5. [허위 후기 금지] 메모에 없는 음식·음료·차·간식·직원의 말·대기 시간·인테리어·날씨·구체적 체험 장면을 지어내지 않습니다. '로비에 앉아 시원한 차 한 잔을 마시던', '직원이 웃으며 말했다' 같은 문장은 메모에 근거가 없으면 쓰지 마세요. 메모에 없는 감상은 '좋았어요', '편했어요' 정도의 짧은 표현까지만 허용합니다.",
       "6. 메모에 없는 가격·영업시간·시설은 단정하지 말고 '[최신 정보 확인 필요]'로 표시합니다.",
       "7. 두 스타일은 제목·도입부·소제목·문단 구성·말투가 확연히 달라야 합니다. 위 스타일 지시를 그대로 따르세요.",
@@ -2463,18 +2529,20 @@
       "14. Q&A는 반드시 'Q. 질문' 다음 줄 'A. 답변' 형태로 3~4개 넣습니다.",
       "15. [자가 점검] 다 쓰고 나서 아래 메모 항목이 본문에 모두 들어갔는지 하나씩 확인하고, 빠진 항목은 해당 섹션에 문장으로 추가한 뒤 최종본을 출력하세요.",
       ...memoList.map((line, index) => `  메모 ${index + 1}: ${line}`),
+      `16. [빈칸 금지] 대괄호로 감싼 채 채우지 않은 표시(대괄호 안에 '장소'나 '동행'이라고만 적힌 것)를 소제목·본문·Q&A에 남기지 않습니다. 장소 자리에는 예외 없이 실제 장소명 '${place}', 동행 자리에는 '${company}'를 그대로 씁니다.`,
+      `17. [주소·제3자 상호 금지] '주소'는 시·구·국가 같은 큰 위치 정보로만 참고합니다. 사용자가 입력한 장소명과 무관한 다른 가게·업체·주변 POI 이름(근처 과일가게·카페·식당 이름 등)은 본문·소제목·Q&A 어디에도 언급하지 마세요. 위치는 '${place}' 또는 '나트랑 시내'처럼 큰 단위로만 말합니다.`,
     ];
 
-    return [
+    const returnLines = [
       "당신은 한국 여행 블로그 '체크인제이' 스타일로 글을 쓰는 작가입니다. 네이버 검색 상위노출을 노리는 여행 정보성 후기를 씁니다.",
       "아래 조건으로 네이버 블로그에 바로 붙여넣을 수 있는 여행 글을 써 주세요.",
       "",
       "[입력]",
-      `- 장소: ${input.place}`,
-      `- 주소(확인된 경우): ${input.placeAddress || "미확인"}`,
+      `- 장소: ${place}`,
+      `- 주소(큰 위치만 참고): ${address || "미확인"}`,
       `- 영업시간(확인된 경우): ${input.placeHours || "미확인"}`,
       `- 방문 시기: ${input.visit || "미정"}`,
-      `- 동행: ${input.company}`,
+      `- 동행: ${company}`,
       `- 사진에서 확인된 위치: ${coordsText}`,
       `- 글 스타일: ${isValue ? "가성비 꿀팁형" : "체크인제이 정보+감성형"}`,
       `- 제휴 플랫폼: ${input.platforms.length ? input.platforms.join(", ") : "없음"}`,
@@ -2485,7 +2553,34 @@
       ...styleGuide,
       "",
       ...rules,
-    ].join("\n");
+    ];
+
+    if (memoTokens.length) {
+      returnLines.push(
+        "",
+        "[메모에 나온 숫자·고유 단어 — 본문에 하나도 빠짐없이 등장해야 합니다]",
+        ...memoTokens.map((token) => `- ${token}`)
+      );
+    }
+
+    return returnLines.join("\n");
+  }
+
+  /* AI가 프롬프트 예시의 대괄호 빈칸을 그대로 베낀 경우 실제 값으로 바꿉니다. */
+  function sanitizeAiText(rawText, input = {}) {
+    let text = String(rawText == null ? "" : rawText);
+    const place = safeText(input.place);
+    const company = safeText(input.company);
+    if (place) {
+      text = text
+        .replace(/\[\s*장소\s*(?:명|이름)?\s*\]/g, place)
+        .replace(/[｛{]\s*장소\s*(?:명|이름)?\s*[｝}]/g, place)
+        .replace(/\[\s*(?:PLACE|Place|place)\s*\]/g, place);
+    }
+    if (company) {
+      text = text.replace(/\[\s*동행(?:자)?\s*\]/g, company);
+    }
+    return text;
   }
 
   function extractAiBlocks(rawText) {
@@ -3148,10 +3243,12 @@
           raw = generated.text;
           modelLabel = prettyGeminiModel(generated.model);
         }
-        const parsed = extractAiBlocks(raw);
+        const parsed = extractAiBlocks(sanitizeAiText(raw, input));
         if (parsed.blocks.length < 3) {
           throw new Error(
-            `AI 응답에서 글 구조를 읽지 못했어요. 응답 앞부분: ${raw.slice(0, 120).replace(/\s+/g, " ")}`
+            `AI 응답에서 글 구조를 읽지 못했어요. 응답 앞부분: ${sanitizeAiText(raw, input)
+              .slice(0, 120)
+              .replace(/\s+/g, " ")}`
           );
         }
         const tags = parsed.tags.length
