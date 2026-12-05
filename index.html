@@ -12,7 +12,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f6b52'/%3E%3Cpath d='M16 33.5l32-13-11 31-5-13-16-5z' fill='%23fff'/%3E%3C/svg%3E" />
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-<link rel="stylesheet" href="assets/style.css?v=7" />
+<link rel="stylesheet" href="assets/style.css?v=8" />
 </head>
 <body>
 
@@ -48,9 +48,9 @@
 <main class="page">
 
   <section class="hero">
-    <p class="eyebrow">Prototype v4</p>
-    <h1>사진 한 장이면, 여행기가 됩니다</h1>
-    <p class="lede">사진 속 GPS로 장소를 읽고, <b>네이버 검색 키워드 제목·절차형 구성</b>의 <b>체크인제이</b> 초안·태그 30개·제휴 링크 자리까지 한 번에 정리해 드려요. 사진은 서버로 보내지 않고 이 브라우저 안에서만 처리합니다.</p>
+    <p class="eyebrow">Prototype v5</p>
+    <h1>사진을 보면, 글이 됩니다</h1>
+    <p class="lede">사진 속 GPS로 장소를 읽고, <b>AI가 사진을 직접 보고</b> 내용을 글에 반영한 뒤 <b>본문 사이사이 사진 자리까지</b> 잡아 드려요. <b>리빙제이 서식</b>(목차·인용구 소제목·구분선·짧은 문단)의 초안과 태그 30개도 함께 나옵니다.</p>
   </section>
 
   <div class="workspace">
@@ -63,7 +63,7 @@
           <span class="step-num">01</span>
           <div class="step-title">
             <h2>여행 사진 올리기</h2>
-            <p>사진 속 위치 정보를 읽어 장소 후보를 자동으로 찾아드려요.</p>
+            <p>사진 속 위치를 읽고, AI 모드에서는 사진 내용까지 보고 글에 넣어요.</p>
           </div>
         </div>
 
@@ -76,7 +76,7 @@
             </svg>
           </span>
           <span class="dz-title">사진을 끌어다 놓거나 눌러서 선택</span>
-          <span class="dz-sub">JPG·PNG · 여러 장 선택 · 위치는 기기 안에서만 읽어요</span>
+          <span class="dz-sub">JPG·PNG · 최대 8장 · 데모에서는 기기 안에서만 처리해요</span>
           <input type="file" id="photoInput" accept="image/*" multiple hidden />
         </label>
 
@@ -205,7 +205,7 @@
           <button type="button" class="seg-btn" data-mode="ai" role="tab" aria-selected="false">AI 모드</button>
         </div>
 
-        <p class="mode-note" id="modeNote">입력값과 사진 위치를 반영한 <b>체크인제이 포맷 샘플 초안</b>을 바로 만들어 드려요. 최신 가격·영업시간 링크와 AI 복사용 프롬프트도 함께 나옵니다.</p>
+        <p class="mode-note" id="modeNote">입력값과 사진을 반영한 <b>리빙제이 서식 샘플 초안</b>을 바로 만들어 드려요. AI 모드에서는 글을 쓸 때 <b>구글 검색</b>으로 최신 영업시간·가격을 확인하고 사진도 함께 봅니다.</p>
 
         <div class="cta-row">
           <button type="button" class="btn btn-primary" id="generateBtn">
@@ -221,7 +221,7 @@
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="4.5" y="10.5" width="15" height="9.5" rx="2.2" /><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5" />
           </svg>
-          사진·메모는 업로드되지 않습니다. AI 모드에서도 입력한 내용만 전송돼요.
+          데모 모드는 사진을 서버로 보내지 않아요. AI 모드에서는 글을 쓰기 위해 선택한 사진(최대 8장, 축소본)과 메모가 AI 서비스로 전송됩니다.
         </p>
       </section>
 
@@ -242,7 +242,7 @@
                 <path d="M12 4v11" /><path d="m7.5 10.5 4.5 4.5 4.5-4.5" /><path d="M5 19.5h14" />
               </svg>
             </button>
-            <button class="icon-btn icon-btn-sm" id="copyAllTop" type="button" aria-label="글 전체 복사" title="글 전체 복사" disabled>
+            <button class="icon-btn icon-btn-sm" id="copyAllTop" type="button" aria-label="서식 포함 복사" title="서식 포함 복사" disabled>
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5V6.4a1.9 1.9 0 0 0-1.9-1.9H6.4a1.9 1.9 0 0 0-1.9 1.9v7.2a1.9 1.9 0 0 0 1.9 1.9h2.1" />
               </svg>
@@ -268,12 +268,19 @@
             <p class="empty-title">사진과 여행 정보를 넣으면<br />블로그 초안이 여기에 나타나요</p>
             <ul class="empty-list">
               <li>사진 GPS로 장소가 자동으로 채워져요</li>
-              <li>제목·본문·태그 30개를 한 번에 복사</li>
-              <li>제휴 링크 넣을 자리까지 표시해 드려요</li>
+              <li>글 사이사이 사진이 들어간 블로그형 미리보기</li>
+              <li>목차·인용구·구분선까지 서식 포함 복사</li>
             </ul>
           </div>
 
           <div class="tab-panel" id="panelPost" hidden>
+            <div class="post-options">
+              <label class="opt-switch">
+                <input type="checkbox" id="photoMarkToggle" checked />
+                <span>복사할 때 사진 자리 표시</span>
+              </label>
+              <span class="opt-note" id="photoCountNote"></span>
+            </div>
             <p class="demo-note" id="demoNote" hidden>이 초안은 예시 문장으로 만든 뼈대예요. 실제로 겪은 내용과 금액으로 바꾼 뒤 발행해 주세요. 복사되는 글에는 이 안내가 포함되지 않아요.</p>
             <article class="post" id="postView"></article>
 
@@ -307,8 +314,9 @@
         </div>
 
         <div class="result-foot" id="resultFoot" hidden>
-          <button class="btn btn-primary btn-foot" id="copyAll" type="button">글 전체 복사</button>
-          <button class="btn btn-ghost btn-foot" id="copyTagsFoot" type="button">태그만 복사</button>
+          <button class="btn btn-primary btn-foot" id="copyRich" type="button">서식 포함 복사</button>
+          <button class="btn btn-ghost btn-foot" id="copyAll" type="button">텍스트만</button>
+          <button class="btn btn-ghost btn-foot" id="copyTagsFoot" type="button">태그</button>
         </div>
 
       </section>
@@ -317,7 +325,7 @@
   </div>
 
   <footer class="site-foot">
-    <span>사진은 기기 안에서만 처리 · API 키는 이 브라우저에만 저장</span>
+    <span>데모는 기기 안에서만 처리 · API 키는 이 브라우저에만 저장</span>
     <span class="foot-dot" aria-hidden="true">·</span>
     <a href="https://github.com/with-hj/trip-writer" target="_blank" rel="noopener">GitHub</a>
   </footer>
@@ -363,6 +371,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="assets/app.js?v=7"></script>
+<script src="assets/app.js?v=8"></script>
 </body>
 </html>

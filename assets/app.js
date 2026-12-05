@@ -62,7 +62,7 @@
   };
 
   const state = {
-    photos: [],          // {id, name, url, lat, lon}
+    photos: [],          // {id, name, file, url, lat, lon}
     locations: [],       // {key, lat, lon, count, label, area, status}
     mode: "demo",
     style: "checkin",
@@ -73,6 +73,7 @@
     tags: null,
     prompt: "",
     postText: "",
+    searched: false,     // 이번 생성에서 구글 검색 그라운딩을 썼는지
     placeAutoFilled: false,
   };
 
@@ -200,6 +201,60 @@
     }
   }
 
+  /* ---------- AI용 사진 축소 (긴 변 768px · JPEG 0.72) ---------- */
+
+  const MAX_AI_PHOTOS = 8;
+  const AI_PHOTO_MAX_SIDE = 768;
+  const AI_PHOTO_QUALITY = 0.72;
+
+  function loadImageElement(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("사진을 읽지 못했어요"));
+      img.src = url;
+    });
+  }
+
+  async function resizePhotoForAi(photo) {
+    if (!photo || !photo.file) return null;
+    const url = URL.createObjectURL(photo.file);
+    try {
+      const img = await loadImageElement(url);
+      const width = img.naturalWidth || img.width;
+      const height = img.naturalHeight || img.height;
+      if (!width || !height) return null;
+      const scale = Math.min(1, AI_PHOTO_MAX_SIDE / Math.max(width, height));
+      const w = Math.max(1, Math.round(width * scale));
+      const h = Math.max(1, Math.round(height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      // 투명 PNG도 검게 나오지 않게 흰 바탕을 깔아요.
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL("image/jpeg", AI_PHOTO_QUALITY);
+      return dataUrl.split(",")[1] || null;
+    } catch (error) {
+      return null;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function photosForAi(limit = MAX_AI_PHOTOS) {
+    const photos = state.photos.slice(0, limit);
+    const out = [];
+    for (let i = 0; i < photos.length; i++) {
+      const data = await resizePhotoForAi(photos[i]);
+      if (data) out.push({ index: i + 1, data, name: photos[i].name || "" });
+    }
+    return out;
+  }
+
   /* ============================================================
      2. Photo intake
      ============================================================ */
@@ -223,6 +278,7 @@
       state.photos.push({
         id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
         name: file.name,
+        file,
         url: URL.createObjectURL(file),
         lat: gps ? gps.lat : null,
         lon: gps ? gps.lon : null,
@@ -2452,8 +2508,9 @@
     return tokens.slice(0, 20);
   }
 
-  function buildPrompt(input) {
+  function buildPrompt(input, options = {}) {
     const isValue = input.style === "value";
+    const photoCount = Math.max(0, Number(options.photoCount) || 0);
     const place = safeText(input.place) || "이 장소";
     const company = safeText(input.company) || "동행";
     const address = cleanAreaText(input.placeAddress, place);
@@ -2508,6 +2565,29 @@
       .filter(Boolean);
     const memoTokens = memoNumberTokens(input.notes);
 
+    const photoGuide = photoCount
+      ? [
+          "[사진 분석 — 매우 중요]",
+          `- 이 요청에는 [사진 1]부터 [사진 ${photoCount}]까지 ${photoCount}장이 함께 전송됩니다. 각 사진을 순서대로 보고 무엇이 찍혔는지 파악하세요. (외관·간판, 메뉴판·가격표, 내부 공간, 음식·시설, 풍경 등)`,
+          "- 사진에서 읽은 정보(메뉴명·가격·코스·시설·안내문)는 본문에 자연스럽게 반영합니다. 사진에서 확인되지 않은 내용은 지어내지 않습니다.",
+          "- 본문 문단과 문단 사이, 또는 소제목 바로 아래에 사진 마커를 독립된 한 줄로 넣습니다: `[[PHOTO:1|짧은 캡션]]`",
+          `- 사진 번호는 1~${photoCount}만 씁니다. 각 번호는 한 번만 쓰고, ${Math.min(photoCount, 6)}장 안팎을 글 흐름에 맞게 나눠 배치합니다.`,
+          "- 마커를 문단 안에 넣지 말고, 마지막에 사진을 몰아 넣지도 마세요. '사진 1', '[사진]', '[📷]' 같은 다른 표기는 쓰지 않습니다.",
+          "- 캡션은 사진에 실제로 보이는 것만 10자 안팎으로 씁니다. 예) `[[PHOTO:1|매장 외관]]`, `[[PHOTO:2|가격표]]`",
+        ]
+      : [
+          "[사진]",
+          "- 이번 요청에는 사진이 없습니다. `[[PHOTO:n]]` 마커를 쓰지 마세요.",
+        ];
+
+    const searchGuide = [
+      "[구글 검색 — 글을 쓰기 전에 먼저 확인]",
+      `- 구글 검색으로 '${place}'의 최신 영업시간, 정확한 위치 특징, 대표 메뉴·코스와 가격대를 먼저 확인한 뒤 글을 쓰세요.`,
+      "- 검색으로 확인한 최신 영업시간·가격·위치 정보는 본문에 적극 반영합니다.",
+      "- 검색으로도 확인되지 않은 항목만 `[최신 정보 확인 필요]`로 남기고, 절대 지어내지 않습니다.",
+      "- 검색 결과와 사용자 메모가 다르면 사용자 메모(실제 경험)를 우선하고, 최신 정보는 확인한 내용으로 덧붙입니다.",
+    ];
+
     const rules = [
       "[규칙]",
       "1. 담백한 구어체 1인칭. '최고', '인생샷', '강력추천' 같은 광고 문구는 쓰지 않습니다.",
@@ -2520,11 +2600,11 @@
       "5. [허위 후기 금지] 메모에 없는 음식·음료·차·간식·직원의 말·대기 시간·인테리어·날씨·구체적 체험 장면을 지어내지 않습니다. '로비에 앉아 시원한 차 한 잔을 마시던', '직원이 웃으며 말했다' 같은 문장은 메모에 근거가 없으면 쓰지 마세요. 메모에 없는 감상은 '좋았어요', '편했어요' 정도의 짧은 표현까지만 허용합니다.",
       "6. 메모에 없는 가격·영업시간·시설은 단정하지 말고 '[최신 정보 확인 필요]'로 표시합니다.",
       "7. 두 스타일은 제목·도입부·소제목·문단 구성·말투가 확연히 달라야 합니다. 위 스타일 지시를 그대로 따르세요.",
-      "8. 소제목은 '## '로 시작하고, 목록은 '- ', 인용 박스는 '> '로 표시합니다.",
+      "8. 소제목은 '## '로 시작하고, 목록은 '- ', 인용 박스는 '> '로 표시합니다. 목차는 앱이 자동으로 만들므로 본문에 목차를 직접 쓰지 마세요.",
       "9. 제휴 링크가 들어갈 자리는 '[제휴 링크 붙여넣기]'로 표시합니다.",
       "10. 첫 줄은 '제목: '으로 시작하고, 마지막 본문 줄은 '글·사진 © 체크인제이'입니다.",
       "11. 본문이 끝나면 '---TAGS---' 한 줄을 넣고, 그 아래에 태그 30개를 쉼표로 구분해 한 줄로 씁니다.",
-      "12. 이모지·특수문자는 과하지 않게, 문단 사이는 한 줄씩 띄웁니다.",
+      "12. 이모지·특수문자는 과하지 않게 씁니다. 한 문단은 1~2문장으로 짧게 끊고, 문단 사이는 빈 줄 하나를 두어 모바일에서 넉넉히 띄웁니다.",
       "13. 분량은 공백 제외 1,500자 이상(스타일 A는 1,800자 안팎까지 허용). 짧으면 절차·조건·수치를 더 구체적으로 씁니다.",
       "14. Q&A는 반드시 'Q. 질문' 다음 줄 'A. 답변' 형태로 3~4개 넣습니다.",
       "15. [자가 점검] 다 쓰고 나서 아래 메모 항목이 본문에 모두 들어갔는지 하나씩 확인하고, 빠진 항목은 해당 섹션에 문장으로 추가한 뒤 최종본을 출력하세요.",
@@ -2549,6 +2629,10 @@
       `- 여행 메모(실제 경험, 본문에 자연스럽게 녹여 쓸 것): ${input.notes || "없음"}`,
       "",
       ...seoGuide,
+      "",
+      ...photoGuide,
+      "",
+      ...searchGuide,
       "",
       ...styleGuide,
       "",
@@ -2595,10 +2679,21 @@
         .filter(Boolean);
     }
 
+    const PHOTO_MARKER = /\[\[\s*(?:PHOTO|photo|Photo|사진)\s*[:：]?\s*(\d+)\s*(?:\|\s*([^\]]*?))?\s*\]\]/g;
+    // 문단 안에 섞여 나온 마커도 독립된 한 줄로 만들어 파싱하기 쉽게 합니다.
+    text = text.replace(PHOTO_MARKER, (match, n, caption) => {
+      const cap = safeText(caption).replace(/\s+/g, " ").slice(0, 40);
+      return `\n[[PHOTO:${n}${cap ? `|${cap}` : ""}]]\n`;
+    });
+
     const lines = text.split("\n");
     let title = "";
     const bodyStart = [];
     lines.forEach((line) => {
+      if (!title && /^#\s+\S/.test(line)) {
+        title = line.replace(/^#+\s*/, "").replace(/\*\*/g, "").trim();
+        return;
+      }
       const titleMatch = line.match(/^제목\s*[:：]\s*(.+)$/);
       if (!title && titleMatch) {
         title = titleMatch[1].trim();
@@ -2637,6 +2732,16 @@
         flush();
         return;
       }
+      const photoMatch = trimmed.match(/^\[\[\s*PHOTO\s*[:：]?\s*(\d+)\s*(?:\|\s*([^\]]*?))?\s*\]\]$/i);
+      if (photoMatch) {
+        flush();
+        blocks.push({
+          type: "photo",
+          n: Number(photoMatch[1]),
+          caption: safeText(photoMatch[2]).replace(/\s+/g, " ").slice(0, 40),
+        });
+        return;
+      }
       if (/^#{1,6}\s/.test(trimmed)) {
         flush();
         blocks.push({
@@ -2661,8 +2766,11 @@
         blocks.push({ type: "copy", text: trimmed });
         return;
       }
+      if (/^[-*•·]+$/.test(trimmed)) return;
+      if (/^[`~\s]+$/.test(trimmed)) return;
       if (quote.length || list.length) flush();
-      paragraph.push(clean.replace(/\*\*/g, "").replace(/`/g, ""));
+      // 문단의 굵은 글씨(**...**)는 살려 두고, 인라인 코드 기호만 지웁니다.
+      paragraph.push(clean.replace(/`/g, ""));
     });
     flush();
 
@@ -2709,14 +2817,30 @@
     return config;
   }
 
-  async function geminiGenerate(model, prompt, key, options = {}) {
+  function geminiParts(prompt, photos) {
+    const parts = [{ text: prompt }];
+    (photos || []).slice(0, MAX_AI_PHOTOS).forEach((photo, index) => {
+      const data = typeof photo === "string" ? photo : photo && photo.data;
+      if (!data) return;
+      const n = (photo && photo.index) || index + 1;
+      parts.push({ text: `[사진 ${n}]` });
+      parts.push({ inlineData: { mimeType: "image/jpeg", data } });
+    });
+    return parts;
+  }
+
+  async function geminiRequest(model, prompt, key, options = {}) {
+    const payload = {
+      contents: [{ role: "user", parts: geminiParts(prompt, options.photos) }],
+      generationConfig: geminiGenerationConfig(model, options),
+    };
+    // 글을 쓰기 전에 구글 검색으로 최신 정보를 확인하도록 검색 도구를 켭니다.
+    if (options.googleSearch) payload.tools = [{ google_search: {} }];
+
     const response = await fetch(geminiEndpoint(model, key), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: geminiGenerationConfig(model, options),
-      }),
+      body: JSON.stringify(payload),
     });
 
     const data = await response.json().catch(() => ({}));
@@ -2725,9 +2849,9 @@
       if (
         response.status === 400 &&
         !options.minimal &&
-        /thinking|temperature|top_?k|top_?p|penalt|unsupported/i.test(message)
+        /thinking|temperature|top_?k|top_?p|penalt|unsupported|tool|google_search/i.test(message)
       ) {
-        return geminiGenerate(model, prompt, key, { minimal: true });
+        return geminiRequest(model, prompt, key, { ...options, minimal: true });
       }
       const error = new Error(`${message} (HTTP ${response.status})`);
       error.status = response.status;
@@ -2760,7 +2884,30 @@
     if (candidate.finishReason === "MAX_TOKENS") {
       throw new Error("AI 응답이 길이 제한에서 잘렸어요. 다시 시도해 주세요. (finishReason: MAX_TOKENS)");
     }
-    return { text, model };
+    return {
+      text,
+      model,
+      searched: Boolean(options.googleSearch),
+      grounding: Boolean(candidate.groundingMetadata),
+    };
+  }
+
+  async function geminiGenerate(model, prompt, key, options = {}) {
+    try {
+      return await geminiRequest(model, prompt, key, options);
+    } catch (error) {
+      // 모델/요금제가 google_search 도구를 거부하면 도구 없이 다시 시도합니다.
+      // 글 생성이 검색 도구 때문에 멈추지 않게 하는 안전 폴백입니다.
+      if (options.googleSearch && error && error.status === 400) {
+        const result = await geminiRequest(model, prompt, key, {
+          ...options,
+          googleSearch: false,
+        });
+        result.searchSkipped = true;
+        return result;
+      }
+      throw error;
+    }
   }
 
   function isMissingGeminiModel(error) {
@@ -2803,7 +2950,7 @@
       .slice(0, 3);
   }
 
-  async function callGemini(prompt, key) {
+  async function callGemini(prompt, key, options = {}) {
     const cached = safeText(localStorage.getItem(LS_GEMINI_MODEL));
     const order = [];
     if (cached) order.push(cached);
@@ -2816,7 +2963,7 @@
 
     for (const model of order) {
       try {
-        const result = await geminiGenerate(model, prompt, key);
+        const result = await geminiGenerate(model, prompt, key, options);
         if (model !== cached) localStorage.setItem(LS_GEMINI_MODEL, model);
         return result;
       } catch (error) {
@@ -2837,7 +2984,7 @@
     for (const model of discovered) {
       if (order.includes(model)) continue;
       try {
-        const result = await geminiGenerate(model, prompt, key);
+        const result = await geminiGenerate(model, prompt, key, options);
         localStorage.setItem(LS_GEMINI_MODEL, model);
         return result;
       } catch (error) {
@@ -2855,7 +3002,21 @@
     throw lastError || new Error("AI 호출에 실패했어요.");
   }
 
-  async function callOpenai(prompt, key) {
+  async function callOpenai(prompt, key, options = {}) {
+    const photos = (options.photos || []).slice(0, MAX_AI_PHOTOS);
+    const userContent = photos.length
+      ? [
+          { type: "text", text: prompt },
+          ...photos.map((photo) => ({
+            type: "image_url",
+            image_url: {
+              url: `data:image/jpeg;base64,${typeof photo === "string" ? photo : photo.data}`,
+              detail: "low",
+            },
+          })),
+        ]
+      : prompt;
+
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -2869,9 +3030,9 @@
           {
             role: "system",
             content:
-              "한국어 여행 블로그 작가. 요청한 형식(제목·소제목·---TAGS---)을 정확히 지킨다.",
+              "한국어 여행 블로그 작가. 요청한 형식(제목·소제목·[[PHOTO:n|캡션]]·---TAGS---)을 정확히 지킨다.",
           },
-          { role: "user", content: prompt },
+          { role: "user", content: userContent },
         ],
       }),
     });
@@ -2879,13 +3040,13 @@
       const detail = await response.json().catch(() => ({}));
       const message =
         (detail.error && detail.error.message) || `HTTP ${response.status}`;
-      throw new Error(message);
-    }
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const message = (data.error && data.error.message) || `HTTP ${response.status}`;
+      // 이미지 입력을 거부하는 모델/키면 글만이라도 만들도록 한 번 재시도합니다.
+      if (response.status === 400 && photos.length && /image|vision|content/i.test(message)) {
+        return callOpenai(prompt, key, { ...options, photos: [] });
+      }
       throw new Error(`${message} (HTTP ${response.status})`);
     }
+    const data = await response.json().catch(() => ({}));
     const choice = (data.choices || [])[0];
     const text = (choice && choice.message && choice.message.content) || "";
     if (!text.trim()) {
@@ -2912,29 +3073,214 @@
   const promptBox = $("#promptBox");
   const linkList = $("#linkList");
   const tagTabNum = $("#tagTabNum");
+  const photoMarkToggle = $("#photoMarkToggle");
+  const photoCountNote = $("#photoCountNote");
 
-  function blocksToText(blocks) {
-    return blocks
+  /* ---------- v5: 리빙제이 서식 블록 정리 ---------- */
+
+  const TOC_SKIP = /예약\s*링크|제휴\s*링크/;
+
+  function stripBold(text) {
+    return String(text == null ? "" : text).replace(/\*\*/g, "").replace(/`/g, "");
+  }
+
+  function pointLabel(n) {
+    return String(Number(n) || 0).padStart(2, "0");
+  }
+
+  function cleanHeadingText(text) {
+    const value = safeText(text)
+      .replace(/^#{1,6}\s*/, "")
+      .replace(/^POINT\s*\d+\s*[·:.\-]?\s*/i, "")
+      .replace(/^\d+\s*[.)]\s*/, "")
+      .replace(
+        /^[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{2190}-\u{21FF}\s]+/u,
+        ""
+      )
+      .replace(/\*\*/g, "")
+      .trim();
+    return value || safeText(text).replace(/\*\*/g, "");
+  }
+
+  // 긴 문단을 1~2문장 단위로 잘라 모바일 가독성을 맞춥니다.
+  function splitLongParagraphs(blocks) {
+    const out = [];
+    blocks.forEach((block) => {
+      if (block.type !== "p") {
+        out.push(block);
+        return;
+      }
+      const text = String(block.text || "");
+      const short = stripBold(text).length < 70;
+      const hasBreak = /\n/.test(text);
+      const isQa = /(^|\n)\s*Q\./.test(text) || /^\s*A\./.test(text);
+      const isNumbered = /^[①-⑳]/.test(text);
+      if (short || hasBreak || isQa || isNumbered) {
+        out.push(block);
+        return;
+      }
+
+      const sentences = text.match(/[^.!?。]+[.!?。]+["'”’)]?|[^.!?。]+$/g) || [text];
+      let buffer = "";
+      const flush = () => {
+        const value = safeText(buffer);
+        if (value) out.push({ type: "p", text: value });
+        buffer = "";
+      };
+      sentences.forEach((sentence) => {
+        const piece = safeText(sentence);
+        if (!piece) return;
+        const next = buffer ? `${buffer} ${piece}` : piece;
+        const sentenceCount = (next.match(/[.!?。]/g) || []).length;
+        if (buffer && (sentenceCount > 2 || stripBold(next).length > 90)) {
+          flush();
+          buffer = piece;
+        } else {
+          buffer = next;
+        }
+      });
+      flush();
+    });
+    return out;
+  }
+
+  function assignPoints(blocks) {
+    let n = 0;
+    const toc = [];
+    blocks.forEach((block) => {
+      if (block.type !== "h2") return;
+      n += 1;
+      block.point = n;
+      block.text = cleanHeadingText(block.text);
+      if (!TOC_SKIP.test(block.text)) toc.push({ n, title: block.text });
+    });
+    return { blocks, toc };
+  }
+
+  function withToc(blocks, toc) {
+    const cleaned = blocks.filter((block) => block.type !== "toc");
+    if (!toc.length) return cleaned;
+    const at = cleaned.findIndex((block) => block.type === "h2");
+    if (at < 0) return cleaned;
+    const out = cleaned.slice();
+    out.splice(at, 0, { type: "toc", items: toc }, { type: "divider" });
+    return out;
+  }
+
+  function withSectionDividers(blocks) {
+    const out = [];
+    blocks.forEach((block) => {
+      if (block.type === "h2") {
+        const prev = out[out.length - 1];
+        if (prev && prev.type !== "divider") out.push({ type: "divider" });
+      }
+      out.push(block);
+    });
+    return out;
+  }
+
+  function ensurePhotoBlocks(blocks, photoCount) {
+    const limit = Math.min(Math.max(0, photoCount), MAX_AI_PHOTOS);
+    const valid = blocks.filter((block) => {
+      if (block.type !== "photo") return true;
+      const n = Number(block.n);
+      return limit > 0 && n >= 1 && n <= limit;
+    });
+    if (!limit) return valid;
+    if (valid.some((block) => block.type === "photo")) return valid;
+
+    // AI가 마커를 하나도 넣지 않았거나 데모 모드면 소제목 아래에 사진을 나눠 넣습니다.
+    const out = [];
+    let used = 0;
+    valid.forEach((block) => {
+      out.push(block);
+      if (block.type !== "h2" || used >= limit) return;
+      if (TOC_SKIP.test(block.text) || /자주\s*묻는/.test(block.text)) return;
+      used += 1;
+      out.push({ type: "photo", n: used, caption: "" });
+    });
+    return out;
+  }
+
+  function ensureSignature(blocks) {
+    if (blocks.some((block) => block.type === "copy")) return blocks;
+    const out = blocks.slice();
+    const last = out[out.length - 1];
+    if (last && last.type !== "divider") out.push({ type: "divider" });
+    out.push({ type: "copy", text: "글·사진 © 체크인제이" });
+    return out;
+  }
+
+  function finalizeBlocks(rawBlocks, photoCount = 0) {
+    let blocks = (rawBlocks || []).filter((block) => {
+      if (!block || !block.type) return false;
+      if (block.type === "p" && !safeText(block.text)) return false;
+      if (block.type === "h2" && !safeText(block.text)) return false;
+      if (block.type === "list" && !(block.items || []).length) return false;
+      return true;
+    });
+    blocks = splitLongParagraphs(blocks);
+    const assigned = assignPoints(blocks);
+    blocks = withToc(assigned.blocks, assigned.toc);
+    blocks = withSectionDividers(blocks);
+    blocks = ensurePhotoBlocks(blocks, photoCount);
+    blocks = ensureSignature(blocks);
+    return blocks;
+  }
+
+  function blocksToText(blocks, options = {}) {
+    const showPhoto = options.photoPlaceholders !== false;
+    return (blocks || [])
       .map((block) => {
         switch (block.type) {
           case "title":
           case "meta":
-          case "h2":
           case "p":
           case "quote":
           case "copy":
-            return block.text;
+            return stripBold(block.text);
+          case "h2":
+            return block.point ? `POINT ${pointLabel(block.point)} · ${stripBold(block.text)}` : stripBold(block.text);
+          case "toc":
+            return [
+              "📋 목차",
+              ...block.items.map((item) => `${pointLabel(item.n)}. ${stripBold(item.title)}`),
+            ].join("\n");
           case "list":
-            return block.items.map((item) => `· ${item}`).join("\n");
+            return block.items.map((item) => `· ${stripBold(item)}`).join("\n");
+          case "photo":
+            return showPhoto
+              ? `[📷 사진 ${block.n} 넣을 자리]${block.caption ? ` · ${stripBold(block.caption)}` : ""}`
+              : "";
           case "divider":
-            return "";
+            return "────────────────";
           default:
-            return block.text || "";
+            return stripBold(block.text || "");
         }
       })
+      .filter((line, index, all) => !(line === "" && all[index - 1] === ""))
       .join("\n\n")
       .replace(/\n{3,}/g, "\n\n")
       .trim();
+  }
+
+  function appendRichText(node, text) {
+    const source = String(text == null ? "" : text);
+    source.split(/(\*\*[^*]+\*\*)/g).forEach((part) => {
+      if (!part) return;
+      if (/^\*\*[^*]+\*\*$/.test(part)) {
+        const strong = document.createElement("strong");
+        strong.textContent = part.slice(2, -2);
+        node.appendChild(strong);
+      } else {
+        node.appendChild(document.createTextNode(part));
+      }
+    });
+  }
+
+  function photoUrlFor(n) {
+    const photo = state.photos[Number(n) - 1];
+    return photo ? photo.url : "";
   }
 
   function renderPost(blocks) {
@@ -2958,20 +3304,51 @@
           break;
         }
         case "h2": {
-          const node = document.createElement("h3");
-          node.textContent = block.text;
-          fragment.appendChild(node);
+          const wrap = document.createElement("div");
+          wrap.className = "p-point";
+          if (block.point) wrap.dataset.point = pointLabel(block.point);
+          const label = document.createElement("span");
+          label.className = "p-point-label";
+          label.textContent = `POINT ${pointLabel(block.point)}`;
+          const heading = document.createElement("h3");
+          appendRichText(heading, block.text);
+          const line = document.createElement("span");
+          line.className = "p-point-line";
+          line.textContent = "─────";
+          wrap.append(label, heading, line);
+          fragment.appendChild(wrap);
+          break;
+        }
+        case "toc": {
+          const box = document.createElement("div");
+          box.className = "p-toc";
+          const title = document.createElement("p");
+          title.className = "p-toc-title";
+          title.textContent = "📋 목차";
+          const list = document.createElement("ol");
+          block.items.forEach((item) => {
+            const li = document.createElement("li");
+            const num = document.createElement("span");
+            num.className = "p-toc-num";
+            num.textContent = pointLabel(item.n);
+            const text = document.createElement("span");
+            text.textContent = stripBold(item.title);
+            li.append(num, text);
+            list.appendChild(li);
+          });
+          box.append(title, list);
+          fragment.appendChild(box);
           break;
         }
         case "p": {
           const node = document.createElement("p");
-          node.textContent = block.text;
+          appendRichText(node, block.text);
           fragment.appendChild(node);
           break;
         }
         case "quote": {
           const node = document.createElement("blockquote");
-          node.textContent = block.text;
+          appendRichText(node, block.text);
           fragment.appendChild(node);
           break;
         }
@@ -2979,10 +3356,33 @@
           const list = document.createElement("ul");
           block.items.forEach((item) => {
             const li = document.createElement("li");
-            li.textContent = item;
+            appendRichText(li, item);
             list.appendChild(li);
           });
           fragment.appendChild(list);
+          break;
+        }
+        case "photo": {
+          const figure = document.createElement("figure");
+          figure.className = "p-figure";
+          figure.dataset.photo = String(block.n);
+          const url = photoUrlFor(block.n);
+          if (url) {
+            const img = document.createElement("img");
+            img.src = url;
+            img.alt = block.caption || `사진 ${block.n}`;
+            img.loading = "lazy";
+            figure.appendChild(img);
+          } else {
+            const empty = document.createElement("div");
+            empty.className = "p-figure-empty";
+            empty.textContent = `사진 ${block.n}을 찾지 못했어요`;
+            figure.appendChild(empty);
+          }
+          const caption = document.createElement("figcaption");
+          caption.textContent = block.caption || `사진 ${block.n}`;
+          figure.appendChild(caption);
+          fragment.appendChild(figure);
           break;
         }
         case "copy": {
@@ -2993,7 +3393,9 @@
           break;
         }
         case "divider": {
-          fragment.appendChild(document.createElement("hr"));
+          const line = document.createElement("hr");
+          line.className = "p-divider";
+          fragment.appendChild(line);
           break;
         }
         default:
@@ -3002,6 +3404,129 @@
     });
 
     postView.appendChild(fragment);
+  }
+
+  /* ---------- v5: 서식 포함 복사 (text/html + text/plain) ---------- */
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function inlineHtml(text) {
+    return escapeHtml(text)
+      .replace(/\*\*([^*]+)\*\*/g, '<strong style="font-weight:700;">$1</strong>')
+      .replace(/\n/g, "<br>");
+  }
+
+  function postToHtml(blocks, options = {}) {
+    const showPhoto = options.photoPlaceholders !== false;
+    const html = [];
+    html.push(
+      '<div style="font-family:\'Apple SD Gothic Neo\',\'Malgun Gothic\',sans-serif;font-size:15px;line-height:1.95;color:#333;letter-spacing:-0.01em;word-break:keep-all;">'
+    );
+    (blocks || []).forEach((block) => {
+      switch (block.type) {
+        case "title":
+          html.push(
+            `<p style="margin:0 0 8px;font-size:22px;font-weight:700;line-height:1.45;color:#17181a;">${inlineHtml(
+              stripBold(block.text)
+            )}</p>`
+          );
+          break;
+        case "meta":
+          html.push(
+            `<p style="margin:0 0 22px;font-size:12px;color:#9a968c;">${inlineHtml(block.text)}</p>`
+          );
+          break;
+        case "p":
+          html.push(`<p style="margin:0 0 18px;">${inlineHtml(block.text)}</p>`);
+          break;
+        case "h2":
+          html.push(
+            '<blockquote style="margin:30px 0 18px;padding:2px 0 2px 14px;border-left:4px solid #0f6b52;">'
+          );
+          html.push(
+            `<p style="margin:0;font-size:11px;font-weight:700;letter-spacing:2px;color:#0f6b52;">POINT ${pointLabel(
+              block.point
+            )}</p>`
+          );
+          html.push(
+            `<p style="margin:3px 0 0;font-size:18px;font-weight:700;line-height:1.5;color:#17181a;">${inlineHtml(
+              block.text
+            )}</p>`
+          );
+          html.push(
+            '<p style="margin:6px 0 0;color:#c3bdb0;font-size:12px;letter-spacing:1px;">─────</p>'
+          );
+          html.push("</blockquote>");
+          break;
+        case "toc":
+          html.push(
+            '<blockquote style="margin:6px 0 24px;padding:16px 18px;border:1px solid #e5e0d4;border-radius:10px;background:#faf8f2;">'
+          );
+          html.push(
+            '<p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#0f6b52;">📋 목차</p>'
+          );
+          block.items.forEach((item) => {
+            html.push(
+              `<p style="margin:0;font-size:13.5px;line-height:1.9;color:#4a4a44;">${pointLabel(
+                item.n
+              )}. ${inlineHtml(stripBold(item.title))}</p>`
+            );
+          });
+          html.push("</blockquote>");
+          break;
+        case "quote":
+          html.push(
+            `<blockquote style="margin:6px 0 20px;padding:14px 16px;border-left:3px solid #bfd8cf;background:#f7f8f5;border-radius:0 8px 8px 0;font-size:14px;line-height:1.85;color:#43443f;">${inlineHtml(
+              block.text
+            )}</blockquote>`
+          );
+          break;
+        case "list":
+          block.items.forEach((item) => {
+            html.push(
+              `<p style="margin:0 0 4px;padding-left:2px;">· ${inlineHtml(item)}</p>`
+            );
+          });
+          html.push('<p style="margin:0 0 6px;"></p>');
+          break;
+        case "photo":
+          if (!showPhoto) break;
+          html.push(
+            `<p style="margin:22px 0;padding:16px 12px;text-align:center;background:#f6f4ef;border:1px dashed #d9d3c5;border-radius:8px;font-size:13px;color:#8a8578;">📷 사진 ${
+              block.n
+            } 넣을 자리${
+              block.caption
+                ? `<br><span style="font-size:12px;color:#a8a294;">${inlineHtml(
+                    stripBold(block.caption)
+                  )}</span>`
+                : ""
+            }</p>`
+          );
+          break;
+        case "divider":
+          html.push(
+            '<p style="margin:28px 0;text-align:center;color:#d2ccbe;font-size:12px;letter-spacing:2px;">────────────────</p>'
+          );
+          break;
+        case "copy":
+          html.push(
+            `<p style="margin:26px 0 0;text-align:center;font-size:12px;color:#9a968c;">${inlineHtml(
+              block.text
+            )}</p>`
+          );
+          break;
+        default:
+          break;
+      }
+    });
+    html.push("</div>");
+    return html.join("");
   }
 
   function renderTags(tags) {
@@ -3085,17 +3610,28 @@
     });
   }
 
-  function showResult({ blocks, tags, prompt, place }) {
-    state.blocks = blocks;
+  function showResult({ blocks, tags, prompt, place, searched = false }) {
+    const photoCount = state.photos.length;
+    const finalBlocks = finalizeBlocks(blocks, photoCount);
+    state.blocks = finalBlocks;
     state.tags = tags;
     state.prompt = prompt;
-    state.postText = blocksToText(blocks);
+    state.searched = Boolean(searched);
+    state.postText = blocksToText(finalBlocks, {
+      photoPlaceholders: !photoMarkToggle || photoMarkToggle.checked,
+    });
 
     $("#demoNote").hidden = state.mode === "ai";
-    renderPost(blocks);
+    renderPost(finalBlocks);
     renderTags(tags);
     promptBox.textContent = prompt;
     renderLinks(place);
+    if (photoCountNote) {
+      const placed = finalBlocks.filter((block) => block.type === "photo").length;
+      photoCountNote.textContent = photoCount
+        ? `올린 사진 ${Math.min(photoCount, MAX_AI_PHOTOS)}장 중 ${placed}장을 글에 배치했어요`
+        : "올린 사진이 없어 사진 자리는 비어 있어요";
+    }
 
     emptyState.hidden = true;
     tabsEl.hidden = false;
@@ -3104,8 +3640,9 @@
     $("#downloadBtn").disabled = false;
 
     state.generatedPlace = place;
-    resultMeta.textContent = `${state.mode === "ai" ? "AI 초안" : "데모 초안"} · ${formatNow()} · ${state.postText.length.toLocaleString()}자`;
-    resultMeta.title = `공백 포함 ${state.postText.length.toLocaleString()}자 · ${state.mode === "ai" ? "AI 모드" : "데모 모드"}`;
+    const searchTag = state.searched ? " · 🌐 구글 검색" : "";
+    resultMeta.textContent = `${state.mode === "ai" ? "AI 초안" : "데모 초안"} · ${formatNow()} · ${state.postText.length.toLocaleString()}자${searchTag}`;
+    resultMeta.title = `공백 포함 ${state.postText.length.toLocaleString()}자 · ${state.mode === "ai" ? "AI 모드" : "데모 모드"}${state.searched ? " · 구글 검색으로 최신 정보 확인" : ""}`;
 
     switchTab("post");
     postView.parentElement.parentElement.scrollTop = 0;
@@ -3160,7 +3697,7 @@
           settings.provider === "openai"
             ? "OpenAI GPT-4o mini"
             : prettyGeminiModel(localStorage.getItem(LS_GEMINI_MODEL) || GEMINI_MODEL_CHAIN[0])
-        }</b>로 글을 씁니다. 최신 정보는 생성 결과의 확인 링크로 검증해 주세요.`;
+        }</b>로 글을 씁니다. 글을 쓰기 전 <b>구글 검색</b>으로 최신 영업시간·가격을 확인하고, 올린 사진도 함께 봅니다.`;
         generateLabel.textContent = "AI로 초안 만들기";
       } else {
         modeNote.innerHTML =
@@ -3172,7 +3709,7 @@
         settings.hasKey()
           ? '<span class="warn">API 키가 연결돼 있어요.</span> 위에서 <b>AI 모드</b>를 고르면 실제 AI가 씁니다. '
           : ""
-      }입력값과 사진 위치를 반영한 <b>체크인제이 포맷 샘플 초안</b>을 바로 만들어 드려요. 최신 가격·영업시간 링크와 AI 복사용 프롬프트도 함께 나옵니다.`;
+      }입력값과 사진을 반영한 <b>리빙제이 서식 샘플 초안</b>을 바로 만들어 드려요. 사진이 있으면 본문 사이에 배치하고, AI 복사용 프롬프트도 함께 나옵니다.`;
       generateLabel.textContent = "샘플 초안 만들기";
     }
   }
@@ -3226,7 +3763,8 @@
       return;
     }
 
-    const prompt = buildPrompt(input);
+    const photoCount = Math.min(state.photos.length, MAX_AI_PHOTOS);
+    const prompt = buildPrompt(input, { photoCount });
     hideGenError();
     setBusy(true);
 
@@ -3235,13 +3773,19 @@
         const key = settings.key();
         let raw = "";
         let modelLabel = "";
+        let searched = false;
+        const aiPhotos = photoCount ? await photosForAi() : [];
         if (settings.provider === "openai") {
-          raw = await callOpenai(prompt, key);
+          raw = await callOpenai(prompt, key, { photos: aiPhotos });
           modelLabel = "OpenAI GPT-4o mini";
         } else {
-          const generated = await callGemini(prompt, key);
+          const generated = await callGemini(prompt, key, {
+            photos: aiPhotos,
+            googleSearch: true,
+          });
           raw = generated.text;
           modelLabel = prettyGeminiModel(generated.model);
+          searched = Boolean(generated.grounding);
         }
         const parsed = extractAiBlocks(sanitizeAiText(raw, input));
         if (parsed.blocks.length < 3) {
@@ -3255,14 +3799,26 @@
           ? Array.from(new Set(parsed.tags)).slice(0, 30)
           : [];
         const finalTags = tags.length >= 30 ? tags : mergeTags(tags, buildDemoTags(input));
-        showResult({ blocks: parsed.blocks, tags: finalTags, prompt, place: input.place });
-        toast(`AI 초안을 만들었어요 · ${modelLabel}`);
+        showResult({
+          blocks: parsed.blocks,
+          tags: finalTags,
+          prompt,
+          place: input.place,
+          searched,
+        });
+        toast(
+          `AI 초안을 만들었어요 · ${modelLabel}${searched ? " · 구글 검색 반영" : ""}`
+        );
       } else {
         await sleep(320); // brief pause so the button state is visible
         const blocks = buildDemoBlocks(input);
         const tags = buildDemoTags(input);
         showResult({ blocks, tags, prompt, place: input.place });
-        toast("샘플 초안을 만들었어요");
+        toast(
+          state.photos.length
+            ? `샘플 초안을 만들었어요 · 사진 ${Math.min(state.photos.length, MAX_AI_PHOTOS)}장 배치`
+            : "샘플 초안을 만들었어요"
+        );
       }
     } catch (error) {
       const message = String((error && error.message) || error);
@@ -3305,6 +3861,7 @@
     state.blocks = null;
     state.tags = null;
     state.postText = "";
+    state.searched = false;
     renderThumbs();
     locBlock.hidden = true;
     placeInput.value = "";
@@ -3338,10 +3895,13 @@
     $("#copyAllTop").disabled = true;
     $("#downloadBtn").disabled = true;
     resultMeta.textContent = "아직 만든 초안이 없어요";
+    resultMeta.title = "";
     postView.innerHTML = "";
     tagWrap.innerHTML = "";
     promptBox.textContent = "";
     linkList.innerHTML = "";
+    if (photoCountNote) photoCountNote.textContent = "";
+    if (photoMarkToggle) photoMarkToggle.checked = true;
     toast("입력값을 비웠어요");
   });
 
@@ -3374,12 +3934,75 @@
     return (state.tags || []).join(", ");
   }
 
+  function currentPostText() {
+    if (!state.blocks) return "";
+    return blocksToText(state.blocks, {
+      photoPlaceholders: !photoMarkToggle || photoMarkToggle.checked,
+    });
+  }
+
+  // 클립보드에 text/html + text/plain을 같이 넣어 서식(목차·인용구·굵은 글씨·줄바꿈)을 살립니다.
+  async function copyRich() {
+    if (!state.blocks) {
+      toast("복사할 내용이 없어요");
+      return;
+    }
+    const show = !photoMarkToggle || photoMarkToggle.checked;
+    const html = postToHtml(state.blocks, { photoPlaceholders: show });
+    const text = currentPostText();
+
+    try {
+      if (navigator.clipboard && typeof window.ClipboardItem === "function") {
+        await navigator.clipboard.write([
+          new window.ClipboardItem({
+            "text/html": new Blob([html], { type: "text/html" }),
+            "text/plain": new Blob([text], { type: "text/plain" }),
+          }),
+        ]);
+        toast("서식까지 함께 복사했어요 · 네이버 에디터에 붙여넣으세요");
+        return;
+      }
+    } catch (error) {
+      // 아래 contenteditable 방식으로 이어서 시도합니다.
+    }
+
+    try {
+      const holder = document.createElement("div");
+      holder.contentEditable = "true";
+      holder.innerHTML = html;
+      holder.style.cssText =
+        "position:fixed;left:-9999px;top:0;width:640px;opacity:0;pointer-events:none;";
+      document.body.appendChild(holder);
+      const range = document.createRange();
+      range.selectNodeContents(holder);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const ok = document.execCommand("copy");
+      selection.removeAllRanges();
+      holder.remove();
+      if (ok) {
+        toast("서식까지 함께 복사했어요 · 네이버 에디터에 붙여넣으세요");
+        return;
+      }
+    } catch (error) {
+      // 아래 텍스트 복사로 이어집니다.
+    }
+
+    await copyText(text, "서식 복사가 막혀 텍스트로 복사했어요");
+  }
+
+  if (photoMarkToggle) {
+    photoMarkToggle.addEventListener("change", () => {
+      if (state.blocks) state.postText = currentPostText();
+    });
+  }
+
+  $("#copyRich").addEventListener("click", copyRich);
   $("#copyAll").addEventListener("click", () =>
-    copyText(state.postText, "글 전체를 복사했어요. 네이버 블로그에 붙여넣으세요")
+    copyText(currentPostText(), "글 전체를 텍스트로 복사했어요. 네이버 블로그에 붙여넣으세요")
   );
-  $("#copyAllTop").addEventListener("click", () =>
-    copyText(state.postText, "글 전체를 복사했어요")
-  );
+  $("#copyAllTop").addEventListener("click", copyRich);
   $("#copyTagsFoot").addEventListener("click", () =>
     copyText(tagsText(), "태그 30개를 복사했어요")
   );
@@ -3393,7 +4016,8 @@
   $("#downloadBtn").addEventListener("click", () => {
     if (!state.postText) return;
     const place = state.generatedPlace || readForm().place || "여행";
-    const blob = new Blob([state.postText + "\n\n[태그]\n" + tagsText()], {
+    const body = currentPostText() || state.postText;
+    const blob = new Blob([body + "\n\n[태그]\n" + tagsText()], {
       type: "text/plain;charset=utf-8",
     });
     const url = URL.createObjectURL(blob);
@@ -3506,4 +4130,17 @@
   setMode(settings.hasKey() ? "ai" : "demo");
   showPlaceAddress();
   renderLocations();
+
+  // 검수용: 주소 뒤에 #debug를 붙이면 내부 함수를 콘솔에서 확인할 수 있어요.
+  if (location.hash.includes("debug")) {
+    window.__twDebug = {
+      state,
+      extractAiBlocks,
+      finalizeBlocks,
+      blocksToText,
+      postToHtml,
+      buildPrompt,
+      resizePhotoForAi,
+    };
+  }
 })();
