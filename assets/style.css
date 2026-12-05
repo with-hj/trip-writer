@@ -1168,6 +1168,57 @@ input[type="text"].is-invalid {
   line-height: 1.5;
 }
 
+.place-empty-card {
+  display: grid;
+  gap: 6px;
+  padding: 11px 13px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+}
+.place-empty-card b {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+.place-empty-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.place-map-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  margin-top: 2px;
+  padding: 6px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--accent-ink);
+}
+.place-map-link:hover {
+  background: var(--accent);
+  color: #fff;
+  text-decoration: none;
+}
+.place-city-btn {
+  justify-self: start;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .gen-error {
   margin: 12px 0 0;
   padding: 11px 13px;

@@ -566,13 +566,240 @@
     }
   });
 
-  /* ---------- 장소 검색 (OpenStreetMap Nominatim · 무료, 라이브러리 없음) ---------- */
+  /* ---------- 장소 검색 (OpenStreetMap Nominatim + Photon · 무료, 라이브러리 없음) ---------- */
 
   const placeSearchBtn = $("#placeSearchBtn");
   const placeResults = $("#placeResults");
   const placeHelp = $("#placeHelp");
   const placeSearchIcon = $("#placeSearchIcon");
   let placeSearchSeq = 0;
+
+  // 주요 해외 도시 한국어 → 영문 (오픈맵 DB에는 대부분 현지어·영문 이름으로 들어 있어요)
+  const CITY_EN = {
+    "나트랑": "Nha Trang", "냐짱": "Nha Trang", "냐쨩": "Nha Trang",
+    "다낭": "Da Nang", "푸꾸옥": "Phu Quoc", "하노이": "Hanoi",
+    "호치민": "Ho Chi Minh", "호찌민": "Ho Chi Minh", "사이공": "Ho Chi Minh",
+    "호이안": "Hoi An", "후에": "Hue", "달랏": "Da Lat", "무이네": "Mui Ne",
+    "방콕": "Bangkok", "푸켓": "Phuket", "치앙마이": "Chiang Mai", "파타야": "Pattaya",
+    "코사무이": "Koh Samui", "사무이": "Koh Samui", "끄라비": "Krabi",
+    "발리": "Bali", "자카르타": "Jakarta", "싱가포르": "Singapore", "쿠알라룸푸르": "Kuala Lumpur",
+    "도쿄": "Tokyo", "동경": "Tokyo", "오사카": "Osaka", "교토": "Kyoto", "삿포로": "Sapporo",
+    "후쿠오카": "Fukuoka", "오키나와": "Okinawa", "나고야": "Nagoya", "요코하마": "Yokohama",
+    "나가사키": "Nagasaki", "오카야마": "Okayama", "고베": "Kobe", "니세코": "Niseko",
+    "타이베이": "Taipei", "가오슝": "Kaohsiung", "타이중": "Taichung", "홍콩": "Hong Kong", "마카오": "Macau",
+    "파리": "Paris", "런던": "London", "로마": "Rome", "바르셀로나": "Barcelona", "마드리드": "Madrid",
+    "베네치아": "Venice", "베니스": "Venice", "밀라노": "Milan", "프라하": "Prague", "비엔나": "Vienna",
+    "암스테르담": "Amsterdam", "취리히": "Zurich", "인터라켄": "Interlaken", "뮌헨": "Munich",
+    "베를린": "Berlin", "리스본": "Lisbon", "이스탄불": "Istanbul", "아테네": "Athens", "산토리니": "Santorini",
+    "뉴욕": "New York", "로스앤젤레스": "Los Angeles", "샌프란시스코": "San Francisco",
+    "라스베가스": "Las Vegas", "라스베이거스": "Las Vegas", "시카고": "Chicago",
+    "하와이": "Hawaii", "호놀룰루": "Honolulu", "괌": "Guam", "사이판": "Saipan",
+    "시드니": "Sydney", "멜버른": "Melbourne", "오클랜드": "Auckland",
+    "두바이": "Dubai", "아부다비": "Abu Dhabi", "카이로": "Cairo",
+    "세부": "Cebu", "보라카이": "Boracay", "보홀": "Bohol", "마닐라": "Manila", "엘니도": "El Nido",
+    "시엠립": "Siem Reap", "앙코르": "Angkor", "프놈펜": "Phnom Penh", "비엔티안": "Vientiane",
+    "루앙프라방": "Luang Prabang", "양곤": "Yangon",
+    "상하이": "Shanghai", "베이징": "Beijing", "칭다오": "Qingdao", "청도": "Qingdao", "시안": "Xian",
+    "울란바토르": "Ulaanbaatar", "시애틀": "Seattle", "보스턴": "Boston", "밴쿠버": "Vancouver",
+    "토론토": "Toronto", "몰디브": "Maldives",
+  };
+
+  const CITY_KEYS = Object.keys(CITY_EN).sort((a, b) => b.length - a.length);
+
+  // 이름만으로는 어느 업체인지 가릴 수 없는 흔한 낱말은 브랜드 낱말로 치지 않습니다.
+  const GENERIC_PLACE_WORDS = new Set([
+    "spa", "hotel", "resort", "massage", "restaurant", "cafe", "coffee", "beach", "bar",
+    "마사지", "스파", "호텔", "리조트", "숙소", "맛집", "카페", "해변",
+  ]);
+
+  function detectCityName(query) {
+    const text = safeText(query);
+    for (const ko of CITY_KEYS) {
+      if (text.includes(ko)) return { ko, en: CITY_EN[ko] };
+    }
+    return null;
+  }
+
+  function toEnglishQuery(query) {
+    let result = safeText(query);
+    let changed = false;
+    CITY_KEYS.forEach((ko) => {
+      if (result.includes(ko)) {
+        result = result.split(ko).join(` ${CITY_EN[ko]} `);
+        changed = true;
+      }
+    });
+    result = result.replace(/\s+/g, " ").trim();
+    return changed && result !== safeText(query) ? result : "";
+  }
+
+  function contentTokens(query, city) {
+    let rest = safeText(query);
+    if (city) rest = rest.split(city.ko).join(" ");
+    return rest
+      .split(/[\s,·ㆍ/|]+/)
+      .map((token) => token.trim())
+      .filter((token) => token.length >= 2 && !GENERIC_PLACE_WORDS.has(token.toLowerCase()));
+  }
+
+  function placeItemFromNominatim(item) {
+    return {
+      name: safeText(item.name) || safeText(item.display_name).split(",")[0],
+      display_name: safeText(item.display_name),
+      address: item.address || {},
+      lat: Number(item.lat),
+      lon: Number(item.lon),
+      type: item.addresstype || item.type || "",
+      category: item.category || "",
+    };
+  }
+
+  function placeItemFromPhoton(feature) {
+    const props = (feature && feature.properties) || {};
+    const coords = (feature && feature.geometry && feature.geometry.coordinates) || [];
+    const street = [props.housenumber, props.street].filter(Boolean).join(" ");
+    const display = [props.name, street, props.district, props.city || props.county, props.state, props.country]
+      .filter(Boolean)
+      .filter((part, index, list) => list.indexOf(part) === index)
+      .join(", ");
+    return {
+      name: safeText(props.name) || safeText(props.street) || safeText(props.city) || "이름 없는 장소",
+      display_name: display,
+      address: {
+        city: props.city,
+        town: props.town,
+        district: props.district,
+        state: props.state,
+        country: props.country,
+      },
+      lat: Number(coords[1]),
+      lon: Number(coords[0]),
+      type: props.type || "",
+      category: props.osm_value || "",
+    };
+  }
+
+  async function nominatimSearch(query) {
+    const url =
+      "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1" +
+      `&limit=6&accept-language=ko&q=${encodeURIComponent(query)}`;
+    const response = await fetch(url, { headers: { Accept: "application/json" } });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    return (Array.isArray(data) ? data : []).map(placeItemFromNominatim);
+  }
+
+  async function photonSearch(query) {
+    const url = `https://photon.komoot.io/api/?limit=8&q=${encodeURIComponent(query)}`;
+    const response = await fetch(url, { headers: { Accept: "application/json" } });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const features = data && Array.isArray(data.features) ? data.features : [];
+    return features
+      .map(placeItemFromPhoton)
+      .filter((item) => Number.isFinite(item.lat) && Number.isFinite(item.lon));
+  }
+
+  function uniquePlaces(items) {
+    const seen = new Set();
+    return items.filter((item) => {
+      const key = `${safeText(item.name).toLowerCase()}|${Math.round(item.lat * 1000)}|${Math.round(item.lon * 1000)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  function placeScore(item, tokens, city) {
+    const haystack = `${item.name} ${item.display_name}`.toLowerCase();
+    let score = 0;
+    tokens.forEach((token) => {
+      if (haystack.includes(token.toLowerCase())) score += 3;
+    });
+    if (city) {
+      if (haystack.includes(city.en.toLowerCase())) score += 1;
+      if (haystack.includes(city.ko.toLowerCase())) score += 1;
+    }
+    return score;
+  }
+
+  function isAdminPlace(item) {
+    return /city|town|administrative|municipality|county|state|historic|boundary/i.test(
+      `${item.type} ${item.category} ${item.display_name}`
+    );
+  }
+
+  async function findPlaces(query) {
+    const city = detectCityName(query);
+    const tokens = contentTokens(query, city);
+    const english = toEnglishQuery(query);
+
+    const first = await Promise.allSettled([nominatimSearch(query), photonSearch(query)]);
+    let anyOk = first.some((result) => result.status === "fulfilled");
+    let items = uniquePlaces(
+      first.filter((result) => result.status === "fulfilled").flatMap((result) => result.value)
+    );
+
+    // 도시 이름만 넣은 경우: 그 도시(행정구역) 위주로 보여 줍니다.
+    if (!tokens.length) {
+      if (english) {
+        const second = await Promise.allSettled([nominatimSearch(english), photonSearch(english)]);
+        anyOk = anyOk || second.some((result) => result.status === "fulfilled");
+        items = uniquePlaces([
+          ...items,
+          ...second.filter((result) => result.status === "fulfilled").flatMap((result) => result.value),
+        ]);
+      }
+      const wanted = ((city && city.en) || query).toLowerCase();
+      const cityItems = items
+        .filter((item) => {
+          const haystack = item.display_name.toLowerCase();
+          if (haystack.includes(wanted)) return true;
+          if (!city) return false;
+          // 같은 이름의 국내 업체(예: 안산 '나트랑' 팬션)보다 현지 도시를 먼저 보여 줍니다.
+          return haystack.includes(city.ko) && !/대한민국|south korea/i.test(haystack);
+        })
+        .sort((a, b) => Number(isAdminPlace(b)) - Number(isAdminPlace(a)))
+        .slice(0, 4);
+      return { items: cityItems, cityPlace: null, city, failed: !anyOk };
+    }
+
+    const required = 3;
+    let matched = items
+      .map((item) => ({ item, score: placeScore(item, tokens, city) }))
+      .filter((entry) => entry.score >= required)
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.item);
+
+    // 원본 쿼리로 못 찾으면, 도시 이름만 영문으로 바꿔 한 번 더 (예: 라임스파 나트랑 → 라임스파 Nha Trang)
+    if (!matched.length && english) {
+      const second = await Promise.allSettled([nominatimSearch(english), photonSearch(english)]);
+      anyOk = anyOk || second.some((result) => result.status === "fulfilled");
+      items = uniquePlaces([
+        ...items,
+        ...second.filter((result) => result.status === "fulfilled").flatMap((result) => result.value),
+      ]);
+      matched = items
+        .map((item) => ({ item, score: placeScore(item, tokens, city) }))
+        .filter((entry) => entry.score >= required)
+        .sort((a, b) => b.score - a.score)
+        .map((entry) => entry.item);
+    }
+
+    // 브랜드가 오픈맵에 없으면, 도시만이라도 채울 수 있게 도시 후보를 찾아 둡니다.
+    let cityPlace = null;
+    if (!matched.length && city) {
+      const cityResults = await nominatimSearch(city.en).catch(() => []);
+      cityPlace =
+        cityResults.find((item) => isAdminPlace(item)) || cityResults.find((item) => item.name) || null;
+    }
+
+    return { items: matched.slice(0, 4), cityPlace, city, failed: !anyOk };
+  }
+
+  function searchMapsUrl(query) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+  }
 
   function showPlaceAddress() {
     if (!placeHelp) return;
@@ -590,43 +817,82 @@
     return label || safeText(item.display_name).split(",")[0];
   }
 
-  function renderPlaceResults(items) {
+  function fillPlace(name, address) {
+    placeInput.value = name;
+    state.placeAddress = address;
+    state.placeAutoFilled = true;
+    placeInput.classList.remove("is-invalid");
+    showPlaceAddress();
+    placeResults.hidden = true;
+    placeResults.innerHTML = "";
+    toast("장소와 주소를 채웠어요");
+  }
+
+  function renderPlaceResults(result, query) {
     if (!placeResults) return;
     placeResults.innerHTML = "";
     placeResults.hidden = false;
+    const items = (result && result.items) || [];
 
-    if (!items.length) {
-      const empty = document.createElement("p");
-      empty.className = "place-result-empty";
-      empty.textContent = "검색 결과가 없어요. 지점명을 조금 더 구체적으로 적어 보세요.";
-      placeResults.appendChild(empty);
+    if (items.length) {
+      items.slice(0, 4).forEach((item) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "place-result";
+
+        const name = document.createElement("b");
+        name.textContent = shortPlaceLabel(item);
+
+        const address = document.createElement("span");
+        address.textContent = safeText(item.display_name);
+
+        button.append(name, address);
+        button.addEventListener("click", () => fillPlace(name.textContent, safeText(item.display_name)));
+        placeResults.appendChild(button);
+      });
       return;
     }
 
-    items.slice(0, 4).forEach((item) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "place-result";
+    if (result && result.failed) {
+      const failed = document.createElement("p");
+      failed.className = "place-result-empty";
+      failed.textContent =
+        "검색에 실패했어요. 잠시 후 다시 시도하거나 장소를 직접 입력해 주세요. 입력한 장소 그대로 초안을 만들 수 있어요.";
+      placeResults.appendChild(failed);
+      return;
+    }
 
-      const name = document.createElement("b");
-      name.textContent = shortPlaceLabel(item);
+    // 오픈맵에 없는 업체: 오류처럼 보이지 않게 안내하고 구글맵으로 넘겨 줍니다.
+    const card = document.createElement("div");
+    card.className = "place-empty-card";
 
-      const address = document.createElement("span");
-      address.textContent = safeText(item.display_name);
+    const title = document.createElement("b");
+    title.textContent = "지도 DB에 등록되지 않은 업체예요.";
 
-      button.append(name, address);
-      button.addEventListener("click", () => {
-        placeInput.value = name.textContent;
-        state.placeAddress = safeText(item.display_name);
-        state.placeAutoFilled = true;
-        placeInput.classList.remove("is-invalid");
-        showPlaceAddress();
-        placeResults.hidden = true;
-        placeResults.innerHTML = "";
-        toast("장소와 주소를 채웠어요");
-      });
-      placeResults.appendChild(button);
-    });
+    const body = document.createElement("p");
+    body.textContent = `그대로 두셔도 AI가 ‘${query}’ 기준으로 글을 잘 써줘요! 주소가 필요하면 구글맵에서 확인해 보세요.`;
+
+    const link = document.createElement("a");
+    link.className = "place-map-link";
+    link.href = searchMapsUrl(query);
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = `구글맵에서 ‘${query}’ 확인하기`;
+
+    card.append(title, body, link);
+
+    if (result && result.city && result.cityPlace) {
+      const cityBtn = document.createElement("button");
+      cityBtn.type = "button";
+      cityBtn.className = "place-city-btn";
+      cityBtn.textContent = `${result.city.ko}(도시)로 채우기`;
+      cityBtn.addEventListener("click", () =>
+        fillPlace(result.city.ko, safeText(result.cityPlace.display_name))
+      );
+      card.appendChild(cityBtn);
+    }
+
+    placeResults.appendChild(card);
   }
 
   async function searchPlaces() {
@@ -648,14 +914,9 @@
     placeResults.innerHTML = '<p class="place-result-empty">장소를 찾는 중…</p>';
 
     try {
-      const url =
-        "https://nominatim.openstreetmap.org/search?format=jsonv2" +
-        `&q=${encodeURIComponent(query)}&limit=4&addressdetails=1&accept-language=ko`;
-      const response = await fetch(url, { headers: { Accept: "application/json" } });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
+      const result = await findPlaces(query);
       if (seq !== placeSearchSeq) return;
-      renderPlaceResults(Array.isArray(data) ? data : []);
+      renderPlaceResults(result, query);
     } catch (error) {
       if (seq !== placeSearchSeq) return;
       placeResults.hidden = false;
@@ -1687,23 +1948,53 @@
     return { blocks, tags };
   }
 
-  async function callGemini(prompt, key, options = {}) {
-    const model = "gemini-2.5-flash";
-    const endpoint =
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=` +
-      encodeURIComponent(key);
-    const generationConfig = { temperature: 0.85, maxOutputTokens: 8192 };
-    if (!options.noThinkingConfig) {
-      // 2.5 Flash는 생각(thinking) 토큰이 본문 분량을 잡아먹을 수 있어 기본으로 끕니다.
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
+  /* --- Gemini: 최신 Flash-Lite를 먼저, 막히면 다음 모델로 자동 재시도 --- */
 
-    const response = await fetch(endpoint, {
+  const GEMINI_MODEL_CHAIN = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3-flash",
+    "gemini-2.5-flash",
+  ];
+  const LS_GEMINI_MODEL = "tw_gemini_model_v1";
+
+  function prettyGeminiModel(model) {
+    const name = safeText(model).replace(/^models\//, "");
+    const match = name.match(/gemini-([\d.]+)-(flash-lite|flash|pro)/i);
+    if (!match) return "Gemini AI";
+    const kind = match[2].toLowerCase();
+    const label = kind === "flash-lite" ? "Flash-Lite" : kind.charAt(0).toUpperCase() + kind.slice(1);
+    return `Gemini ${match[1]} ${label}`;
+  }
+
+  function geminiEndpoint(model, key) {
+    return (
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}` +
+      `:generateContent?key=${encodeURIComponent(key)}`
+    );
+  }
+
+  function geminiGenerationConfig(model, options = {}) {
+    const config = { maxOutputTokens: 8192 };
+    if (options.minimal) return config; // 모델이 설정을 거부할 때 쓰는 최소 구성
+    if (/^gemini-3/i.test(model)) {
+      // 3 계열 Flash-Lite는 temperature를 무시하고 thinking 설정은 기본값(최소)을 씁니다.
+      return config;
+    }
+    // 2.5 계열은 생각(thinking) 토큰이 본문 분량을 잡아먹을 수 있어 기본으로 끕니다.
+    config.temperature = 0.85;
+    if (!options.noThinkingConfig) config.thinkingConfig = { thinkingBudget: 0 };
+    return config;
+  }
+
+  async function geminiGenerate(model, prompt, key, options = {}) {
+    const response = await fetch(geminiEndpoint(model, key), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig,
+        generationConfig: geminiGenerationConfig(model, options),
       }),
     });
 
@@ -1712,12 +2003,16 @@
       const message = (data.error && data.error.message) || `HTTP ${response.status}`;
       if (
         response.status === 400 &&
-        /thinking/i.test(message) &&
-        !options.noThinkingConfig
+        !options.minimal &&
+        /thinking|temperature|top_?k|top_?p|penalt|unsupported/i.test(message)
       ) {
-        return callGemini(prompt, key, { noThinkingConfig: true });
+        return geminiGenerate(model, prompt, key, { minimal: true });
       }
-      throw new Error(`${message} (HTTP ${response.status})`);
+      const error = new Error(`${message} (HTTP ${response.status})`);
+      error.status = response.status;
+      error.model = model;
+      error.reason = (data.error && data.error.status) || "";
+      throw error;
     }
 
     if (data.promptFeedback && data.promptFeedback.blockReason) {
@@ -1744,7 +2039,99 @@
     if (candidate.finishReason === "MAX_TOKENS") {
       throw new Error("AI 응답이 길이 제한에서 잘렸어요. 다시 시도해 주세요. (finishReason: MAX_TOKENS)");
     }
-    return text;
+    return { text, model };
+  }
+
+  function isMissingGeminiModel(error) {
+    if (!error) return false;
+    if (error.status === 404) return true;
+    return /no longer available|not found|does not exist|not supported|unsupported model|deprecated|no longer supported/i.test(
+      `${error.message || ""} ${error.reason || ""}`
+    ) || /NOT_FOUND/i.test(error.reason || "");
+  }
+
+  function isGeminiKeyError(error) {
+    if (!error) return false;
+    if (error.status === 401 || error.status === 403) return true;
+    return /API key|API_KEY|permission|unauthenticated|permission_denied/i.test(
+      `${error.message || ""} ${error.reason || ""}`
+    );
+  }
+
+  function geminiModelRank(name) {
+    const match = name.match(/(\d+(?:\.\d+)?)/);
+    let rank = match ? parseFloat(match[1]) : 0;
+    if (/flash-lite/.test(name)) rank += 0.05;
+    if (/preview|exp|experimental/.test(name)) rank -= 1;
+    return rank;
+  }
+
+  async function listGeminiFlashModels(key) {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(key)}`
+    );
+    if (!response.ok) return [];
+    const data = await response.json().catch(() => ({}));
+    const models = Array.isArray(data.models) ? data.models : [];
+    return models
+      .filter((model) => (model.supportedGenerationMethods || []).includes("generateContent"))
+      .map((model) => safeText(model.name).replace(/^models\//, ""))
+      .filter((name) => /flash/i.test(name))
+      .filter((name) => !/(image|tts|audio|live|embedding|transcribe|nano|omni|genie|veo)/i.test(name))
+      .sort((a, b) => geminiModelRank(b) - geminiModelRank(a))
+      .slice(0, 3);
+  }
+
+  async function callGemini(prompt, key) {
+    const cached = safeText(localStorage.getItem(LS_GEMINI_MODEL));
+    const order = [];
+    if (cached) order.push(cached);
+    GEMINI_MODEL_CHAIN.forEach((model) => {
+      if (!order.includes(model)) order.push(model);
+    });
+
+    let lastError = null;
+    let modelProblem = false;
+
+    for (const model of order) {
+      try {
+        const result = await geminiGenerate(model, prompt, key);
+        if (model !== cached) localStorage.setItem(LS_GEMINI_MODEL, model);
+        return result;
+      } catch (error) {
+        lastError = error;
+        if (isGeminiKeyError(error)) throw error;
+        const retryable =
+          isMissingGeminiModel(error) ||
+          error.status === 429 ||
+          (error.status >= 500 && error.status < 600);
+        if (isMissingGeminiModel(error)) modelProblem = true;
+        if (retryable) continue;
+        throw error;
+      }
+    }
+
+    // 마지막 수단: 모델 목록에서 generateContent를 지원하는 Flash 계열을 찾아 호출
+    const discovered = await listGeminiFlashModels(key).catch(() => []);
+    for (const model of discovered) {
+      if (order.includes(model)) continue;
+      try {
+        const result = await geminiGenerate(model, prompt, key);
+        localStorage.setItem(LS_GEMINI_MODEL, model);
+        return result;
+      } catch (error) {
+        lastError = error;
+        if (isGeminiKeyError(error)) throw error;
+      }
+    }
+
+    if (modelProblem) {
+      throw new Error(
+        "Gemini 모델을 찾지 못했어요. 잠시 후 다시 시도하거나 설정에서 키를 다시 저장해 주세요. " +
+          `(마지막 응답: ${String((lastError && lastError.message) || "")})`
+      );
+    }
+    throw lastError || new Error("AI 호출에 실패했어요.");
   }
 
   async function callOpenai(prompt, key) {
@@ -2048,7 +2435,11 @@
 
     if (mode === "ai") {
       if (settings.hasKey()) {
-        modeNote.innerHTML = `현재 <b>${settings.provider === "openai" ? "OpenAI GPT-4o mini" : "Gemini 2.5 Flash"}</b>로 글을 씁니다. 최신 정보는 생성 결과의 확인 링크로 검증해 주세요.`;
+        modeNote.innerHTML = `현재 <b>${
+          settings.provider === "openai"
+            ? "OpenAI GPT-4o mini"
+            : prettyGeminiModel(localStorage.getItem(LS_GEMINI_MODEL) || GEMINI_MODEL_CHAIN[0])
+        }</b>로 글을 씁니다. 최신 정보는 생성 결과의 확인 링크로 검증해 주세요.`;
         generateLabel.textContent = "AI로 초안 만들기";
       } else {
         modeNote.innerHTML =
@@ -2121,10 +2512,16 @@
     try {
       if (state.mode === "ai") {
         const key = settings.key();
-        const raw =
-          settings.provider === "openai"
-            ? await callOpenai(prompt, key)
-            : await callGemini(prompt, key);
+        let raw = "";
+        let modelLabel = "";
+        if (settings.provider === "openai") {
+          raw = await callOpenai(prompt, key);
+          modelLabel = "OpenAI GPT-4o mini";
+        } else {
+          const generated = await callGemini(prompt, key);
+          raw = generated.text;
+          modelLabel = prettyGeminiModel(generated.model);
+        }
         const parsed = extractAiBlocks(raw);
         if (parsed.blocks.length < 3) {
           throw new Error(
@@ -2136,7 +2533,7 @@
           : [];
         const finalTags = tags.length >= 30 ? tags : mergeTags(tags, buildDemoTags(input));
         showResult({ blocks: parsed.blocks, tags: finalTags, prompt, place: input.place });
-        toast("AI 초안을 만들었어요");
+        toast(`AI 초안을 만들었어요 · ${modelLabel}`);
       } else {
         await sleep(320); // brief pause so the button state is visible
         const blocks = buildDemoBlocks(input);
@@ -2149,6 +2546,9 @@
       let guide = "초안을 만들지 못했어요. 잠시 후 다시 시도해 주세요.";
       if (/API key|401|403|permission|invalid|자격/i.test(message)) {
         guide = "API 키가 올바르지 않거나 권한이 없어요. 설정에서 키를 다시 확인해 주세요.";
+      } else if (/모델을 찾지 못|no longer available|not found|404/i.test(message)) {
+        guide =
+          "AI 모델을 찾지 못했어요. 잠시 후 다시 시도하거나, 설정에서 키를 다시 저장해 주세요.";
       } else if (/429|quota|rate/i.test(message)) {
         guide = "요청 한도를 넘었어요. 잠시 후 다시 시도해 주세요.";
       } else if (/Failed to fetch|NetworkError|Load failed/i.test(message)) {
