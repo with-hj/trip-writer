@@ -48,7 +48,7 @@
 <main class="page">
 
   <section class="hero">
-    <p class="eyebrow">Prototype v1</p>
+    <p class="eyebrow">Prototype v2</p>
     <h1>사진 한 장이면, 여행기가 됩니다</h1>
     <p class="lede">사진 속 GPS로 장소를 읽고, <b>체크인제이</b> 스타일 초안·태그 30개·제휴 링크 자리까지 한 번에 정리해 드려요. 사진은 서버로 보내지 않고 이 브라우저 안에서만 처리합니다.</p>
   </section>
@@ -106,7 +106,15 @@
         <form id="tripForm" class="form-grid" autocomplete="off" novalidate>
           <div class="field field-wide">
             <label for="place">장소 · 도시 <span class="req">필수</span></label>
-            <input type="text" id="place" name="place" placeholder="예) 나트랑 아이리조트" />
+            <div class="place-row">
+              <input type="text" id="place" name="place" placeholder="예) 나트랑 라임스파" />
+              <button class="place-search" id="placeSearchBtn" type="button">
+                <svg id="placeSearchIcon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.4" /><path d="m16 16 4 4" /></svg>
+                <span>장소 검색</span>
+              </button>
+            </div>
+            <div class="place-results" id="placeResults" hidden></div>
+            <p class="field-help" id="placeHelp" hidden></p>
           </div>
 
           <div class="field">
@@ -181,6 +189,7 @@
           </button>
           <button type="button" class="btn btn-ghost" id="resetBtn">초기화</button>
         </div>
+        <p class="gen-error" id="genError" hidden></p>
         <p class="privacy-note">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="4.5" y="10.5" width="15" height="9.5" rx="2.2" /><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5" />
