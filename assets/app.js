@@ -1516,6 +1516,10 @@
     emptyState.hidden = false;
     tabsEl.hidden = true;
     resultFoot.hidden = true;
+    $$(".tab-panel").forEach((panel) => {
+      panel.hidden = true;
+    });
+    $$(".tab").forEach((tab) => tab.classList.remove("is-on"));
     $("#copyAllTop").disabled = true;
     $("#downloadBtn").disabled = true;
     resultMeta.textContent = "아직 만든 초안이 없어요";
