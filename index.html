@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>트립 라이터 · 여행 블로그 초안 생성기</title>
+<meta name="description" content="여행 사진 속 GPS 위치를 읽어 장소를 채우고, 체크인제이 스타일의 네이버 블로그 초안과 태그 30개를 만들어 주는 여행 블로그 작성 도우미." />
+<meta name="theme-color" content="#f6f4ef" />
+<meta property="og:title" content="트립 라이터 · 여행 블로그 초안 생성기" />
+<meta property="og:description" content="여행 사진의 GPS로 장소를 찾아 체크인제이 스타일 블로그 초안과 태그 30개를 만들어 줍니다." />
+<meta property="og:type" content="website" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f6b52'/%3E%3Cpath d='M16 33.5l32-13-11 31-5-13-16-5z' fill='%23fff'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+<link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="./" aria-label="트립 라이터 홈">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
+          <path d="M3.6 12.2 20.4 5.1 13.6 20.9l-2.3-6.4-7.7-2.3Z" />
+          <path d="m11.3 14.5 4.2-4.2" />
+        </svg>
+      </span>
+      <span class="brand-text">
+        <strong>트립 라이터</strong>
+        <span>Travel Blog Studio</span>
+      </span>
+    </a>
+    <div class="header-actions">
+      <button class="pill" id="modeBadge" type="button" title="API 설정 열기">
+        <span class="dot" id="modeDot" aria-hidden="true"></span>
+        <span id="modeBadgeText">데모 모드</span>
+      </button>
+      <button class="icon-btn" id="openSettings" type="button" aria-label="API 설정">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+          <circle cx="12" cy="12" r="3.1" />
+          <path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a1.9 1.9 0 1 1-2.7 2.7l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5v.2a1.9 1.9 0 1 1-3.8 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1A1.9 1.9 0 1 1 4.8 17l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3.5a1.9 1.9 0 1 1 0-3.8h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8L4.7 7.4a1.9 1.9 0 1 1 2.7-2.7l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3.4a1.9 1.9 0 1 1 3.8 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a1.9 1.9 0 1 1 2.7 2.7l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1h.2a1.9 1.9 0 1 1 0 3.8h-.1a1.6 1.6 0 0 0-1.5 1Z" />
+        </svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+
+  <section class="hero">
+    <p class="eyebrow">Prototype v1</p>
+    <h1>사진 한 장이면, 여행기가 됩니다</h1>
+    <p class="lede">사진 속 GPS로 장소를 읽고, <b>체크인제이</b> 스타일 초안·태그 30개·제휴 링크 자리까지 한 번에 정리해 드려요. 사진은 서버로 보내지 않고 이 브라우저 안에서만 처리합니다.</p>
+  </section>
+
+  <div class="workspace">
+
+    <div class="col-input">
+
+      <!-- 01 사진 -->
+      <section class="card" id="step1">
+        <div class="step-head">
+          <span class="step-num">01</span>
+          <div class="step-title">
+            <h2>여행 사진 올리기</h2>
+            <p>사진 속 위치 정보를 읽어 장소 후보를 자동으로 찾아드려요.</p>
+          </div>
+        </div>
+
+        <label class="dropzone" id="dropzone" for="photoInput" tabindex="0">
+          <span class="dz-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 15.5V6.8A1.8 1.8 0 0 1 5.8 5h12.4A1.8 1.8 0 0 1 20 6.8v10.4a1.8 1.8 0 0 1-1.8 1.8H5.8A1.8 1.8 0 0 1 4 17.2Z" />
+              <circle cx="9" cy="10" r="1.5" />
+              <path d="m4.6 16.4 4.3-4.1 3 2.8 2.6-2.4 4.9 4.5" />
+            </svg>
+          </span>
+          <span class="dz-title">사진을 끌어다 놓거나 눌러서 선택</span>
+          <span class="dz-sub">JPG·PNG · 여러 장 선택 · 위치는 기기 안에서만 읽어요</span>
+          <input type="file" id="photoInput" accept="image/*" multiple hidden />
+        </label>
+
+        <div class="thumbs" id="thumbs" hidden></div>
+
+        <div class="loc-block" id="locBlock" hidden>
+          <div class="mini-head">
+            <span>사진에서 찾은 위치</span>
+            <span class="mini-count" id="locCount"></span>
+          </div>
+          <div class="loc-list" id="locList"></div>
+          <p class="hint-line" id="locHint" hidden></p>
+        </div>
+      </section>
+
+      <!-- 02 여행 정보 -->
+      <section class="card" id="step2">
+        <div class="step-head">
+          <span class="step-num">02</span>
+          <div class="step-title">
+            <h2>여행 정보 입력</h2>
+            <p>장소와 분위기만 정하면 초안의 뼈대가 잡혀요.</p>
+          </div>
+          <button class="text-btn" id="fillSample" type="button">예시 채우기</button>
+        </div>
+
+        <form id="tripForm" class="form-grid" autocomplete="off" novalidate>
+          <div class="field field-wide">
+            <label for="place">장소 · 도시 <span class="req">필수</span></label>
+            <input type="text" id="place" name="place" placeholder="예) 나트랑 아이리조트" />
+          </div>
+
+          <div class="field">
+            <label for="visit">방문 시기</label>
+            <input type="text" id="visit" name="visit" placeholder="예) 2026년 12월" />
+          </div>
+
+          <div class="field">
+            <label for="company">동행</label>
+            <select id="company" name="company">
+              <option value="부부">부부</option>
+              <option value="커플">커플</option>
+              <option value="가족">가족</option>
+              <option value="친구">친구</option>
+              <option value="혼자">혼자</option>
+            </select>
+          </div>
+
+          <div class="field field-wide">
+            <label>글 스타일</label>
+            <div class="style-grid" role="radiogroup" aria-label="글 스타일">
+              <button type="button" class="style-card is-on" data-style="checkin" role="radio" aria-checked="true">
+                <span class="style-name">체크인제이 정보 + 감성형</span>
+                <span class="style-desc">다녀온 하루를 담백하게, 정보는 빠짐없이</span>
+              </button>
+              <button type="button" class="style-card" data-style="value" role="radio" aria-checked="false">
+                <span class="style-name">가성비 꿀팁형</span>
+                <span class="style-desc">가격·동선·할인 중심으로 짧고 굵게</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="field field-wide">
+            <label>제휴 플랫폼 <span class="opt">넣을 곳만 선택</span></label>
+            <div class="chips" id="platformChips">
+              <label class="chip"><input type="checkbox" value="마이리얼트립" checked /><span>마이리얼트립</span></label>
+              <label class="chip"><input type="checkbox" value="클룩" /><span>클룩</span></label>
+              <label class="chip"><input type="checkbox" value="아고다" /><span>아고다</span></label>
+            </div>
+          </div>
+
+          <div class="field field-wide">
+            <label for="notes">여행 메모 <span class="opt">있으면 초안에 반영돼요</span></label>
+            <textarea id="notes" name="notes" placeholder="예) 이메일 예약으로 10% 할인, 그랩 편도 11만 동, 오후엔 사람 많음"></textarea>
+          </div>
+        </form>
+      </section>
+
+      <!-- 03 생성 -->
+      <section class="card" id="step3">
+        <div class="step-head">
+          <span class="step-num">03</span>
+          <div class="step-title">
+            <h2>초안 만들기</h2>
+            <p>API 키가 없어도 데모 초안으로 바로 써 볼 수 있어요.</p>
+          </div>
+        </div>
+
+        <div class="seg" id="modeSeg" role="tablist" aria-label="생성 방식">
+          <button type="button" class="seg-btn is-on" data-mode="demo" role="tab" aria-selected="true">데모 모드</button>
+          <button type="button" class="seg-btn" data-mode="ai" role="tab" aria-selected="false">AI 모드</button>
+        </div>
+
+        <p class="mode-note" id="modeNote">입력값과 사진 위치를 반영한 <b>체크인제이 포맷 샘플 초안</b>을 바로 만들어 드려요. 최신 가격·영업시간 링크와 AI 복사용 프롬프트도 함께 나옵니다.</p>
+
+        <div class="cta-row">
+          <button type="button" class="btn btn-primary" id="generateBtn">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 3.8v16.4L19 12 5 3.8Z" />
+            </svg>
+            <span id="generateLabel">샘플 초안 만들기</span>
+          </button>
+          <button type="button" class="btn btn-ghost" id="resetBtn">초기화</button>
+        </div>
+        <p class="privacy-note">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4.5" y="10.5" width="15" height="9.5" rx="2.2" /><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5" />
+          </svg>
+          사진·메모는 업로드되지 않습니다. AI 모드에서도 입력한 내용만 전송돼요.
+        </p>
+      </section>
+
+    </div>
+
+    <!-- 결과 -->
+    <aside class="col-result">
+      <section class="card result-card" id="resultCard">
+
+        <div class="result-head">
+          <div class="result-title">
+            <h2>초안 미리보기</h2>
+            <p id="resultMeta">아직 만든 초안이 없어요</p>
+          </div>
+          <div class="result-head-actions">
+            <button class="icon-btn icon-btn-sm" id="downloadBtn" type="button" aria-label="txt 파일로 저장" title="txt 파일로 저장" disabled>
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 4v11" /><path d="m7.5 10.5 4.5 4.5 4.5-4.5" /><path d="M5 19.5h14" />
+              </svg>
+            </button>
+            <button class="icon-btn icon-btn-sm" id="copyAllTop" type="button" aria-label="글 전체 복사" title="글 전체 복사" disabled>
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5V6.4a1.9 1.9 0 0 0-1.9-1.9H6.4a1.9 1.9 0 0 0-1.9 1.9v7.2a1.9 1.9 0 0 0 1.9 1.9h2.1" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="tabs" id="tabs" hidden>
+          <button class="tab is-on" data-tab="post" type="button">블로그 글</button>
+          <button class="tab" data-tab="tags" type="button">태그 <span class="tab-num" id="tagTabNum">30</span></button>
+          <button class="tab" data-tab="prompt" type="button">AI 프롬프트</button>
+        </div>
+
+        <div class="result-body" id="resultBody">
+          <div class="empty-state" id="emptyState">
+            <div class="empty-mark" aria-hidden="true">
+              <svg viewBox="0 0 48 48" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 34V13.5A2.5 2.5 0 0 1 10.5 11h27A2.5 2.5 0 0 1 40 13.5V34" />
+                <path d="M8 34h32" /><path d="M14 28.5 21 21l6 5.6 4.2-3.8L40 31" />
+                <circle cx="17" cy="17.5" r="2.2" />
+              </svg>
+            </div>
+            <p class="empty-title">사진과 여행 정보를 넣으면<br />블로그 초안이 여기에 나타나요</p>
+            <ul class="empty-list">
+              <li>사진 GPS로 장소가 자동으로 채워져요</li>
+              <li>제목·본문·태그 30개를 한 번에 복사</li>
+              <li>제휴 링크 넣을 자리까지 표시해 드려요</li>
+            </ul>
+          </div>
+
+          <div class="tab-panel" id="panelPost" hidden>
+            <article class="post" id="postView"></article>
+
+            <div class="side-block" id="linksBlock">
+              <h3 class="side-title">최신 정보 확인 링크</h3>
+              <div class="link-list" id="linkList"></div>
+            </div>
+
+            <div class="side-block" id="affiliateBlock">
+              <h3 class="side-title">제휴 링크 넣을 자리</h3>
+              <ol class="affi-list">
+                <li><b>도입부 마지막 문단 아래</b><span>숙소·액티비티 예약 링크 1개</span></li>
+                <li><b>‘비용 정리’ 첫 줄</b><span>가격 비교 링크 1개</span></li>
+                <li><b>Q&amp;A 바로 위</b><span>다시 보기용 링크 1개</span></li>
+              </ol>
+              <p class="disclosure">이 글은 제휴 링크를 포함하고 있으며, 링크를 통해 예약할 경우 일정액의 수수료를 받을 수 있습니다.</p>
+            </div>
+          </div>
+
+          <div class="tab-panel" id="panelTags" hidden>
+            <p class="panel-lead">네이버 블로그 <b>발행 옵션 → 태그 편집</b>에 그대로 붙여넣으세요.</p>
+            <div class="tag-wrap" id="tagWrap"></div>
+            <button class="btn btn-primary btn-block" id="copyTags" type="button">태그 30개 복사</button>
+          </div>
+
+          <div class="tab-panel" id="panelPrompt" hidden>
+            <p class="panel-lead">ChatGPT·Gemini·Claude에 그대로 붙여넣으면 같은 초안을 다시 만들 수 있어요.</p>
+            <pre class="prompt-box" id="promptBox"></pre>
+            <button class="btn btn-primary btn-block" id="copyPrompt" type="button">프롬프트 복사</button>
+          </div>
+        </div>
+
+        <div class="result-foot" id="resultFoot" hidden>
+          <button class="btn btn-primary btn-foot" id="copyAll" type="button">글 전체 복사</button>
+          <button class="btn btn-ghost btn-foot" id="copyTagsFoot" type="button">태그만 복사</button>
+        </div>
+
+      </section>
+    </aside>
+
+  </div>
+
+  <footer class="site-foot">
+    <span>사진은 기기 안에서만 처리 · API 키는 이 브라우저에만 저장</span>
+    <span class="foot-dot" aria-hidden="true">·</span>
+    <a href="https://github.com/with-hj/trip-writer" target="_blank" rel="noopener">GitHub</a>
+  </footer>
+
+</main>
+
+<!-- 설정 모달 -->
+<div class="modal" id="settingsModal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-head">
+      <div>
+        <h2 id="settingsTitle">AI 설정</h2>
+        <p>키를 넣으면 실제 AI 모델로 글을 씁니다.</p>
+      </div>
+      <button class="icon-btn" id="closeSettings" type="button" aria-label="닫기">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+      </button>
+    </div>
+
+    <div class="field">
+      <label>제공자</label>
+      <div class="seg seg-sm" id="providerSeg">
+        <button type="button" class="seg-btn is-on" data-provider="gemini">Gemini</button>
+        <button type="button" class="seg-btn" data-provider="openai">OpenAI</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="apiKey">API 키</label>
+      <div class="key-row">
+        <input type="password" id="apiKey" placeholder="AIza... 또는 sk-..." autocomplete="off" spellcheck="false" />
+        <button class="text-btn key-toggle" id="toggleKey" type="button">보기</button>
+      </div>
+      <p class="field-help" id="keyHelp">키 발급: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> · 이 브라우저(localStorage)에만 저장되고 다른 곳으로 보내지 않아요.</p>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="clearKey" type="button">키 삭제</button>
+      <button class="btn btn-primary" id="saveKey" type="button">저장</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>
