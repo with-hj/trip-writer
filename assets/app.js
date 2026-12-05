@@ -954,8 +954,10 @@
       fillPlace(name, address);
       if (parsed.short && parsed.lat == null) {
         toast("단축 링크라 주소는 읽지 못했어요. 이름만 채웠어요");
-      } else {
+      } else if (address) {
         toast("구글맵 링크에서 장소와 주소를 채웠어요");
+      } else {
+        toast("구글맵 링크에서 장소를 채웠어요");
       }
       return { ok: true, address };
     } catch (error) {
