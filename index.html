@@ -12,7 +12,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f6b52'/%3E%3Cpath d='M16 33.5l32-13-11 31-5-13-16-5z' fill='%23fff'/%3E%3C/svg%3E" />
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-<link rel="stylesheet" href="assets/style.css?v=5" />
+<link rel="stylesheet" href="assets/style.css?v=6" />
 </head>
 <body>
 
@@ -48,7 +48,7 @@
 <main class="page">
 
   <section class="hero">
-    <p class="eyebrow">Prototype v3</p>
+    <p class="eyebrow">Prototype v4</p>
     <h1>사진 한 장이면, 여행기가 됩니다</h1>
     <p class="lede">사진 속 GPS로 장소를 읽고, <b>네이버 검색 키워드 제목·절차형 구성</b>의 <b>체크인제이</b> 초안·태그 30개·제휴 링크 자리까지 한 번에 정리해 드려요. 사진은 서버로 보내지 않고 이 브라우저 안에서만 처리합니다.</p>
   </section>
@@ -118,8 +118,35 @@
           </div>
 
           <div class="field">
-            <label for="visit">방문 시기</label>
-            <input type="text" id="visit" name="visit" placeholder="예) 2026년 12월" />
+            <label for="visitYear">방문 시기</label>
+            <div class="visit-selects">
+              <select id="visitYear" name="visitYear" aria-label="방문 연도">
+                <option value="2022">2022년</option>
+                <option value="2023">2023년</option>
+                <option value="2024">2024년</option>
+                <option value="2025">2025년</option>
+                <option value="2026">2026년</option>
+                <option value="2027">2027년</option>
+              </select>
+              <select id="visitMonth" name="visitMonth" aria-label="방문 월">
+                <option value="1월">1월</option>
+                <option value="2월">2월</option>
+                <option value="3월">3월</option>
+                <option value="4월">4월</option>
+                <option value="5월">5월</option>
+                <option value="6월">6월</option>
+                <option value="7월">7월</option>
+                <option value="8월">8월</option>
+                <option value="9월">9월</option>
+                <option value="10월">10월</option>
+                <option value="11월">11월</option>
+                <option value="12월">12월</option>
+                <option value="봄">봄</option>
+                <option value="여름">여름</option>
+                <option value="가을">가을</option>
+                <option value="겨울">겨울</option>
+              </select>
+            </div>
           </div>
 
           <div class="field">
@@ -336,6 +363,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="assets/app.js?v=5"></script>
+<script src="assets/app.js?v=6"></script>
 </body>
 </html>

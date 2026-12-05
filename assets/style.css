@@ -1100,7 +1100,16 @@ input[type="text"].is-invalid {
   font-size: 11.5px;
   color: var(--muted);
   line-height: 1.6;
+  white-space: pre-line;
 }
+
+/* 방문 시기 — 연도·월 휠 선택 */
+.visit-selects {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.visit-selects select { min-width: 0; }
 
 /* ---------- 장소 검색 ---------- */
 
@@ -1217,6 +1226,96 @@ input[type="text"].is-invalid {
   color: var(--accent-ink);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* 결과 없을 때 — 앱 안에서 확정하기 (v4) */
+.place-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.place-actions .place-map-link { margin-top: 0; }
+
+.place-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent);
+  font-size: 11.5px;
+  font-weight: 650;
+  color: #fff;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.place-confirm-btn:hover { background: var(--accent-ink); border-color: var(--accent-ink); }
+
+.place-map-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+  margin-top: 2px;
+}
+.place-map-row input[type="text"] {
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+.place-map-apply {
+  flex: 0 0 auto;
+  height: 38px;
+  padding: 0 13px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+.place-map-apply:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+.place-map-apply:disabled { opacity: 0.6; cursor: default; }
+
+.place-map-error {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #b1543a;
+}
+
+.place-empty-card .place-city-btn { margin-top: 4px; }
+
+/* AI(제미나이 구글 검색)가 찾은 장소 후보 */
+.place-ai-box {
+  display: grid;
+  gap: 6px;
+  padding: 11px 13px;
+  border: 1px dashed var(--accent-line);
+  border-radius: var(--r-md);
+  background: var(--paper-2);
+}
+.place-ai-head {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+.place-ai-hint,
+.place-ai-status {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.place-ai-box .place-result { background: var(--surface); border-color: var(--accent-line); }
+.place-result .place-result-meta {
+  font-size: 11px;
+  color: var(--ink-2);
+  -webkit-line-clamp: 3;
 }
 
 .gen-error {

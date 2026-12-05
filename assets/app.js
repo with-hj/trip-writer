@@ -67,6 +67,8 @@
     mode: "demo",
     style: "checkin",
     placeAddress: "",
+    placeHours: "",      // 장소 검색·AI·구글맵 링크로 채운 영업시간
+    placeNote: "",       // 같은 경로로 채운 한 줄 특징
     blocks: null,
     tags: null,
     prompt: "",
@@ -560,8 +562,10 @@
   placeInput.addEventListener("input", () => {
     placeInput.classList.remove("is-invalid");
     state.placeAutoFilled = Boolean(placeInput.value.trim());
-    if (state.placeAddress) {
+    if (state.placeAddress || state.placeHours || state.placeNote) {
       state.placeAddress = "";
+      state.placeHours = "";
+      state.placeNote = "";
       showPlaceAddress();
     }
   });
@@ -843,9 +847,12 @@
 
   function showPlaceAddress() {
     if (!placeHelp) return;
-    const hasAddress = Boolean(state.placeAddress);
-    placeHelp.hidden = !hasAddress;
-    placeHelp.textContent = hasAddress ? `주소 · ${state.placeAddress}` : "";
+    const lines = [];
+    if (state.placeAddress) lines.push(`주소 · ${state.placeAddress}`);
+    if (state.placeHours) lines.push(`영업시간 · ${state.placeHours}`);
+    if (state.placeNote) lines.push(`특징 · ${state.placeNote}`);
+    placeHelp.hidden = !lines.length;
+    placeHelp.textContent = lines.join("\n");
   }
 
   function shortPlaceLabel(item) {
@@ -857,9 +864,11 @@
     return label || safeText(item.display_name).split(",")[0];
   }
 
-  function fillPlace(name, address) {
+  function fillPlace(name, address, extra = {}) {
     placeInput.value = name;
-    state.placeAddress = address;
+    state.placeAddress = safeText(address);
+    state.placeHours = safeText(extra.hours);
+    state.placeNote = safeText(extra.note);
     state.placeAutoFilled = true;
     placeInput.classList.remove("is-invalid");
     showPlaceAddress();
@@ -868,7 +877,274 @@
     toast("장소와 주소를 채웠어요");
   }
 
-  function renderPlaceResults(result, query) {
+  /* ---------- 구글맵 링크·AI로 장소 확정하기 (v4) ---------- */
+
+  function decodeMapName(value) {
+    let text = safeText(value).replace(/\+/g, " ");
+    try {
+      text = decodeURIComponent(text);
+    } catch (error) {
+      /* 잘못된 인코딩은 그대로 씁니다 */
+    }
+    return text.replace(/\s+/g, " ").trim();
+  }
+
+  function parseMapLink(raw) {
+    const value = safeText(raw);
+    if (!value) return null;
+    const urlMatch = value.match(/https?:\/\/[^\s"'<>]+/i);
+    const source = urlMatch ? urlMatch[0] : value;
+
+    let name = "";
+    const placeMatch =
+      source.match(/\/maps\/place\/([^/@?]+)/i) || source.match(/\/place\/([^/@?]+)/i);
+    if (placeMatch) name = decodeMapName(placeMatch[1]);
+    if (!name) {
+      const qMatch = source.match(/[?&]q=([^&]+)/i);
+      if (qMatch) name = decodeMapName(qMatch[1]);
+    }
+
+    // 장소 핀(!3d/!4d) 좌표를 우선 쓰고, 없으면 지도 중심(@lat,lng) 좌표를 씁니다.
+    let lat = null;
+    let lon = null;
+    const pin = source.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
+    const at = source.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+    const param = source.match(
+      /[?&](?:query|ll|center|q)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/
+    );
+    const point = pin || at || param;
+    if (point) {
+      const nextLat = Number(point[1]);
+      const nextLon = Number(point[2]);
+      if (Math.abs(nextLat) <= 90 && Math.abs(nextLon) <= 180) {
+        lat = nextLat;
+        lon = nextLon;
+      }
+    }
+
+    const short = /maps\.app\.goo\.gl|goo\.gl\/maps/i.test(source);
+    if (!name && lat == null && !short) return null;
+    return { name, lat, lon, short, url: source };
+  }
+
+  async function applyMapLink(raw, button) {
+    if (button) button.disabled = true;
+    try {
+      const parsed = parseMapLink(raw);
+      if (!parsed) return { ok: false, reason: "not-link" };
+
+      let name = parsed.name;
+      let address = "";
+      if (parsed.lat != null && parsed.lon != null) {
+        // 좌표가 있으면 Nominatim 역지오코딩으로 주소까지 채웁니다.
+        const found = await reverseGeocode(parsed.lat, parsed.lon);
+        if (found) {
+          address = found.area || "";
+          if (!name) name = found.label;
+        }
+      }
+      if (!name) name = safeText(placeInput.value);
+      if (!name) {
+        return { ok: false, reason: parsed.short ? "short-unknown" : "no-name" };
+      }
+
+      fillPlace(name, address);
+      if (parsed.short && parsed.lat == null) {
+        toast(`단축 링크라 주소는 읽지 못했어요. ‘${name}’ 이름으로 채웠어요`);
+      } else {
+        toast(`구글맵 링크에서 ‘${name}’을(를) 채웠어요`);
+      }
+      return { ok: true, address };
+    } catch (error) {
+      return { ok: false, reason: "error" };
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  function placeAiPrompt(query) {
+    return [
+      `여행 블로그에 쓸 장소를 찾고 있어: "${query}"`,
+      "정확한 영문 또는 현지 상호명, 실제 도로명 주소, 영업시간, 핵심 특징 한 줄을 확인해 줘.",
+      "아래 형식의 JSON 배열만 출력해. 설명, 인사말, 코드블록 표시는 쓰지 마.",
+      '[{"name":"영문 또는 현지 상호명","address":"도시·구·거리를 포함한 실제 주소","hours":"영업시간, 모르면 빈 문자열","note":"한국어 한 줄 특징, 모르면 빈 문자열"}]',
+      "최대 3개. 같은 장소를 이름만 바꿔 중복해서 넣지 마. 확실하지 않은 값은 빈 문자열로 둬.",
+    ].join("\n");
+  }
+
+  async function geminiSearchRequest(model, prompt, key, tool) {
+    const requestBody = {
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: geminiGenerationConfig(model),
+    };
+    if (tool) requestBody.tools = [{ [tool]: {} }];
+
+    const response = await fetch(geminiEndpoint(model, key), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(requestBody),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const message = (data.error && data.error.message) || `HTTP ${response.status}`;
+      const error = new Error(`${message} (HTTP ${response.status})`);
+      error.status = response.status;
+      error.reason = (data.error && data.error.status) || "";
+      throw error;
+    }
+    if (data.promptFeedback && data.promptFeedback.blockReason) {
+      throw new Error(`요청이 안전 정책으로 차단됐어요. (${data.promptFeedback.blockReason})`);
+    }
+    const candidate = (data.candidates || [])[0];
+    const parts = (candidate && candidate.content && candidate.content.parts) || [];
+    return parts
+      .filter((part) => !part.thought)
+      .map((part) => part.text || "")
+      .join("")
+      .trim();
+  }
+
+  async function geminiPlaceLookup(prompt, key) {
+    const cached = safeText(localStorage.getItem(LS_GEMINI_MODEL));
+    const models = [];
+    if (cached) models.push(cached);
+    GEMINI_MODEL_CHAIN.forEach((model) => {
+      if (!models.includes(model)) models.push(model);
+    });
+
+    // 모델이 google_search 툴을 400으로 거부하면 다른 이름, 마지막에는 툴 없이 시도합니다.
+    const tools = ["google_search", "google_search_retrieval", ""];
+    let attempts = 0;
+    let lastError = null;
+
+    for (const model of models) {
+      for (const tool of tools) {
+        if (attempts >= 6) break;
+        attempts += 1;
+        try {
+          const text = await geminiSearchRequest(model, prompt, key, tool);
+          if (text) {
+            if (model !== cached) localStorage.setItem(LS_GEMINI_MODEL, model);
+            return text;
+          }
+          lastError = new Error("AI 응답이 비어 있어요.");
+        } catch (error) {
+          lastError = error;
+          if (isGeminiKeyError(error)) throw error;
+          if (error.status === 400) continue; // 툴 미지원 → 다음 툴 이름/모델
+          break; // 모델 없음·한도·서버 오류 → 다음 모델
+        }
+      }
+      if (attempts >= 6) break;
+    }
+    throw lastError || new Error("AI 장소 찾기에 실패했어요.");
+  }
+
+  function parseAiPlaces(text) {
+    let body = safeText(text);
+    const fenced = body.match(/```(?:json)?([\s\S]*?)```/i);
+    if (fenced) body = fenced[1];
+    const start = body.indexOf("[");
+    const end = body.lastIndexOf("]");
+    if (start >= 0 && end > start) body = body.slice(start, end + 1);
+
+    let data = null;
+    try {
+      data = JSON.parse(body);
+    } catch (error) {
+      return [];
+    }
+    if (!Array.isArray(data)) return [];
+
+    const list = [];
+    data.forEach((row) => {
+      if (!row || typeof row !== "object") return;
+      const name = safeText(row.name || row.place || row.title);
+      if (!name) return;
+      if (list.some((item) => item.name.toLowerCase() === name.toLowerCase())) return;
+      list.push({
+        name,
+        address: safeText(row.address || row.location),
+        hours: safeText(row.hours || row.opening_hours || row.openingHours),
+        note: safeText(row.note || row.feature || row.description),
+      });
+    });
+    return list.slice(0, 3);
+  }
+
+  function renderAiPlaceCards(box, items) {
+    box.innerHTML = "";
+
+    const head = document.createElement("b");
+    head.className = "place-ai-head";
+    head.textContent = "AI가 웹에서 찾은 장소";
+
+    const hint = document.createElement("span");
+    hint.className = "place-ai-hint";
+    hint.textContent = "누르면 장소·주소·영업시간이 입력란과 본문에 채워져요";
+    box.append(head, hint);
+
+    items.forEach((item) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "place-result place-result-ai";
+
+      const name = document.createElement("b");
+      name.textContent = item.name;
+      button.appendChild(name);
+
+      if (item.address) {
+        const address = document.createElement("span");
+        address.textContent = item.address;
+        button.appendChild(address);
+      }
+
+      const extra = [item.hours && `영업시간 ${item.hours}`, item.note]
+        .filter(Boolean)
+        .join(" · ");
+      if (extra) {
+        const meta = document.createElement("span");
+        meta.className = "place-result-meta";
+        meta.textContent = extra;
+        button.appendChild(meta);
+      }
+
+      button.addEventListener("click", () => {
+        fillPlace(item.name, item.address, { hours: item.hours, note: item.note });
+        toast(`‘${item.name}’ 정보를 채웠어요`);
+      });
+      box.appendChild(button);
+    });
+
+    const foot = document.createElement("span");
+    foot.className = "place-ai-hint";
+    foot.textContent = "AI가 찾은 정보예요. 예약 전에 구글맵에서 영업시간을 한 번 더 확인해 주세요.";
+    box.appendChild(foot);
+  }
+
+  async function startAiPlaceLookup(query, box, seq) {
+    const key = settings.key("gemini");
+    if (!key) {
+      box.remove();
+      return;
+    }
+    try {
+      const text = await geminiPlaceLookup(placeAiPrompt(query), key);
+      if (seq != null && seq !== placeSearchSeq) return;
+      const items = parseAiPlaces(text);
+      if (!items.length) {
+        box.remove();
+        return;
+      }
+      renderAiPlaceCards(box, items);
+    } catch (error) {
+      if (seq != null && seq !== placeSearchSeq) return;
+      box.innerHTML =
+        '<p class="place-ai-status">AI 장소 찾기를 쓰지 못했어요. 아래에서 이름 그대로 확정하거나 구글맵 링크를 붙여넣어 주세요.</p>';
+    }
+  }
+
+  function renderPlaceResults(result, query, seq) {
     if (!placeResults) return;
     placeResults.innerHTML = "";
     placeResults.hidden = false;
@@ -902,7 +1178,17 @@
       return;
     }
 
-    // 오픈맵에 없는 업체: 오류처럼 보이지 않게 안내하고 구글맵으로 넘겨 줍니다.
+    // 오픈맵에 없는 업체: 오류처럼 보이지 않게 안내하고, 앱 안에서 확정할 수단을 함께 줍니다.
+    const canUseAi = settings.provider === "gemini" && settings.hasKey();
+    let aiBox = null;
+    if (canUseAi) {
+      aiBox = document.createElement("div");
+      aiBox.className = "place-ai-box";
+      aiBox.innerHTML =
+        '<p class="place-ai-status">AI에게 장소 정보를 물어보는 중…</p>';
+      placeResults.appendChild(aiBox);
+    }
+
     const card = document.createElement("div");
     card.className = "place-empty-card";
 
@@ -910,16 +1196,87 @@
     title.textContent = "지도 DB에 등록되지 않은 업체예요.";
 
     const body = document.createElement("p");
-    body.textContent = `그대로 두셔도 AI가 ‘${query}’ 기준으로 글을 잘 써줘요! 주소가 필요하면 구글맵에서 확인해 보세요.`;
+    body.textContent = `그대로 두셔도 ‘${query}’ 기준으로 글을 써 줘요. 이름 그대로 확정하거나, 구글맵에서 확인한 링크를 붙여넣으면 주소까지 채워 드려요.`;
+
+    card.append(title, body);
+
+    const actions = document.createElement("div");
+    actions.className = "place-actions";
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.className = "place-confirm-btn";
+    confirmBtn.textContent = "이 이름 그대로 확정하기";
+    confirmBtn.addEventListener("click", () => {
+      fillPlace(query, "");
+      toast(`‘${query}’로 확정했어요`);
+    });
+    actions.appendChild(confirmBtn);
 
     const link = document.createElement("a");
     link.className = "place-map-link";
     link.href = searchMapsUrl(query);
     link.target = "_blank";
     link.rel = "noopener";
-    link.textContent = `구글맵에서 ‘${query}’ 확인하기`;
+    link.textContent = "구글맵에서 확인하기";
+    actions.appendChild(link);
 
-    card.append(title, body, link);
+    card.appendChild(actions);
+
+    const mapRow = document.createElement("div");
+    mapRow.className = "place-map-row";
+
+    const mapInput = document.createElement("input");
+    mapInput.type = "text";
+    mapInput.className = "place-map-input";
+    mapInput.placeholder = "구글맵 링크 붙여넣기 (선택)";
+    mapInput.autocomplete = "off";
+    mapInput.spellcheck = false;
+
+    const mapBtn = document.createElement("button");
+    mapBtn.type = "button";
+    mapBtn.className = "place-map-apply";
+    mapBtn.textContent = "채우기";
+
+    const mapError = document.createElement("p");
+    mapError.className = "place-map-error";
+    mapError.hidden = true;
+
+    async function runMapLink() {
+      const typed = safeText(mapInput.value);
+      mapError.hidden = true;
+      if (!typed) {
+        mapError.textContent = "구글맵 링크나 장소 이름을 붙여넣어 주세요.";
+        mapError.hidden = false;
+        return;
+      }
+      const result = await applyMapLink(typed, mapBtn);
+      if (!result.ok) {
+        if (result.reason === "short-unknown") {
+          mapError.textContent =
+            "단축 링크에서는 장소를 읽지 못했어요. 장소 이름을 적고 ‘이 이름 그대로 확정하기’를 눌러 주세요.";
+        } else if (result.reason === "not-link") {
+          mapError.textContent =
+            "구글맵 링크가 아니에요. 이름만 적었다면 왼쪽 ‘이 이름 그대로 확정하기’를 눌러 주세요.";
+        } else {
+          mapError.textContent =
+            "링크에서 장소를 읽지 못했어요. 구글맵에서 장소를 연 뒤 주소창의 전체 링크를 붙여넣어 주세요.";
+        }
+        mapError.hidden = false;
+      }
+    }
+
+    mapBtn.addEventListener("click", runMapLink);
+    mapInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        runMapLink();
+      }
+    });
+
+    mapRow.append(mapInput, mapBtn);
+    card.append(mapRow, mapError);
 
     if (result && result.city && result.cityPlace) {
       const cityBtn = document.createElement("button");
@@ -933,6 +1290,8 @@
     }
 
     placeResults.appendChild(card);
+
+    if (aiBox) startAiPlaceLookup(query, aiBox, seq);
   }
 
   async function searchPlaces() {
@@ -956,7 +1315,7 @@
     try {
       const result = await findPlaces(query);
       if (seq !== placeSearchSeq) return;
-      renderPlaceResults(result, query);
+      renderPlaceResults(result, query, seq);
     } catch (error) {
       if (seq !== placeSearchSeq) return;
       placeResults.hidden = false;
@@ -999,7 +1358,85 @@
      4. Form
      ============================================================ */
 
-  const visitInput = $("#visit");
+  /* ---------- 방문 시기: 연도·월 휠 선택 (iOS는 탭하면 하단 휠 피커) ---------- */
+
+  const visitYearEl = $("#visitYear");
+  const visitMonthEl = $("#visitMonth");
+
+  function currentVisitValue() {
+    const now = new Date();
+    return `${now.getFullYear()}년 ${now.getMonth() + 1}월`;
+  }
+
+  function buildVisitOptions() {
+    if (!visitYearEl || !visitMonthEl) return;
+    const thisYear = new Date().getFullYear();
+    const years = [];
+    // 올해 기준 -4년 ~ +1년 (2026년에는 2022년~2027년)
+    for (let year = thisYear - 4; year <= thisYear + 1; year += 1) years.push(year);
+    visitYearEl.innerHTML = years
+      .map((year) => `<option value="${year}">${year}년</option>`)
+      .join("");
+    if (!visitMonthEl.options.length) {
+      const months = [];
+      for (let month = 1; month <= 12; month += 1) months.push(`${month}월`);
+      ["봄", "여름", "가을", "겨울"].forEach((season) => months.push(season));
+      visitMonthEl.innerHTML = months
+        .map((month) => `<option value="${month}">${month}</option>`)
+        .join("");
+    }
+    setVisitValue(currentVisitValue());
+  }
+
+  function sortVisitYears() {
+    if (!visitYearEl) return;
+    const values = Array.from(visitYearEl.options)
+      .map((option) => Number(option.value))
+      .sort((a, b) => a - b);
+    values.forEach((year) => {
+      const option = Array.from(visitYearEl.options).find(
+        (item) => Number(item.value) === year
+      );
+      if (option) visitYearEl.appendChild(option);
+    });
+  }
+
+  function setVisitValue(text) {
+    const value = safeText(text);
+    if (!visitYearEl || !visitMonthEl) return;
+
+    const yearMatch = value.match(/(\d{4})\s*년/);
+    if (yearMatch) {
+      const year = String(Number(yearMatch[1]));
+      const exists = Array.from(visitYearEl.options).some(
+        (option) => option.value === year
+      );
+      if (!exists) {
+        // 선택 범위 밖 연도(초기화·예시 값 등)도 휠에서 고를 수 있게 추가합니다.
+        const option = document.createElement("option");
+        option.value = year;
+        option.textContent = `${year}년`;
+        visitYearEl.appendChild(option);
+        sortVisitYears();
+      }
+      visitYearEl.value = year;
+    }
+
+    const seasonMatch = value.match(/봄|여름|가을|겨울/);
+    const monthMatch = value.match(/(\d{1,2})\s*월/);
+    if (seasonMatch) {
+      visitMonthEl.value = seasonMatch[0];
+    } else if (monthMatch) {
+      visitMonthEl.value = `${Number(monthMatch[1])}월`;
+    }
+  }
+
+  function getVisitValue() {
+    const year = visitYearEl ? visitYearEl.value : "";
+    const month = visitMonthEl ? visitMonthEl.value : "";
+    return [year && `${year}년`, month].filter(Boolean).join(" ");
+  }
+
   const companySelect = $("#company");
   const notesInput = $("#notes");
   const platformChips = $$("#platformChips input");
@@ -1039,7 +1476,9 @@
     return {
       place: safeText(placeInput.value),
       placeAddress: state.placeAddress,
-      visit: safeText(visitInput.value),
+      placeHours: state.placeHours,
+      placeNote: state.placeNote,
+      visit: getVisitValue(),
       company: companySelect.value,
       style: state.style,
       platforms: getPlatforms(),
@@ -1054,9 +1493,11 @@
 
   $("#fillSample").addEventListener("click", () => {
     placeInput.value = "나트랑 라임스파";
-    visitInput.value = "2026년 12월";
+    setVisitValue("2026년 12월");
     companySelect.value = "부부";
     state.placeAddress = "";
+    state.placeHours = "";
+    state.placeNote = "";
     showPlaceAddress();
     notesInput.value = [
       "여행 마지막 날 공항 샌딩 서비스 때문에 예약함",
@@ -1098,8 +1539,10 @@
   };
 
   function seasonOf(visit) {
-    const monthMatch = visit.match(/(\d{1,2})\s*월/);
-    if (!monthMatch) return { season: "", month: "" };
+    const text = safeText(visit);
+    const seasonWord = (text.match(/봄|여름|가을|겨울/) || [""])[0];
+    const monthMatch = text.match(/(\d{1,2})\s*월/);
+    if (!monthMatch) return { season: seasonWord, month: "" };
     const month = Number(monthMatch[1]);
     const map = {
       12: "겨울", 1: "겨울", 2: "겨울",
@@ -1107,7 +1550,7 @@
       6: "여름", 7: "여름", 8: "여름",
       9: "가을", 10: "가을", 11: "가을",
     };
-    return { season: map[month] || "", month: `${month}월` };
+    return { season: map[month] || seasonWord, month: `${month}월` };
   }
 
   function buildDemoTags(input) {
@@ -1546,6 +1989,7 @@
     push({ type: "h2", text: `📍 ${place} 한눈에 보는 기본 정보` });
     const basic = [
       placeLine(input, place),
+      input.placeHours ? `이용시간 · ${input.placeHours}` : "",
       `예약 · ${platforms.join(" / ")} 사전 예약`,
       `코스 · ${courseText(a)}${
         a.partyMin ? ` / ${a.partyMin}인 이상 예약 시 혜택` : ""
@@ -1555,6 +1999,7 @@
         : `가격 · ${a.money.length ? a.money.join(", ") : "[최신 가격 확인 필요]"}`,
       a.airportFree ? `공항 혜택 · ${conditionText(a)} 예약 시 픽업 또는 샌딩 1회 무료` : "",
       facility ? `편의 · ${facility.replace(/·/g, " / ")} 무료` : "",
+      input.placeNote ? `특징 · ${input.placeNote}` : "",
       "준비물 · 수건, 여분 옷, 소액 현금",
     ].filter(Boolean);
     push({ type: "quote", text: basic.join("\n") });
@@ -1766,6 +2211,7 @@
 
     const summaryLines = [];
     if (input.placeAddress) summaryLines.push(`위치 · ${input.placeAddress}`);
+    if (input.placeHours) summaryLines.push(`이용시간 · ${input.placeHours}`);
     summaryLines.push(`코스 · ${a.longMin ? `${a.longMin}분` : "기본"}${a.partyMin ? ` / ${a.partyMin}인 이상` : ""}`);
     if (a.discountChip) summaryLines.push(`할인 · ${a.discountChip}`);
     if (a.airportFree) summaryLines.push(`공항 · ${conditionText(a)} 예약 시 픽업·샌딩 1회 무료`);
@@ -2021,6 +2467,7 @@
       "[입력]",
       `- 장소: ${input.place}`,
       `- 주소(확인된 경우): ${input.placeAddress || "미확인"}`,
+      `- 영업시간(확인된 경우): ${input.placeHours || "미확인"}`,
       `- 방문 시기: ${input.visit || "미정"}`,
       `- 동행: ${input.company}`,
       `- 사진에서 확인된 위치: ${coordsText}`,
@@ -2751,6 +3198,8 @@
     state.locations = [];
     state.placeAutoFilled = false;
     state.placeAddress = "";
+    state.placeHours = "";
+    state.placeNote = "";
     state.blocks = null;
     state.tags = null;
     state.postText = "";
@@ -2763,7 +3212,7 @@
       placeResults.innerHTML = "";
     }
     hideGenError();
-    visitInput.value = "";
+    setVisitValue(currentVisitValue());
     companySelect.value = "부부";
     notesInput.value = "";
     platformChips.forEach((chip) => {
@@ -2949,6 +3398,7 @@
      ============================================================ */
 
   updateBadge();
+  buildVisitOptions();
   // 키가 저장돼 있으면 다시 열었을 때도 AI 모드로 시작합니다.
   // (예전에는 항상 데모로 시작해서, 키가 연결돼 있어도 데모 초안이 나왔습니다.)
   setMode(settings.hasKey() ? "ai" : "demo");
