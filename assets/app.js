@@ -3025,7 +3025,7 @@
 
     const throwQuota = (error) => {
       const detail = String((error && error.message) || "HTTP 429").replace(
-        /\s*\(HTTP \d+\)\s*$/,
+        /(\s*\(HTTP \d+\)\s*)+$/,
         ""
       );
       const quota = new Error(
