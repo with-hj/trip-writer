@@ -1133,8 +1133,9 @@
         } catch (error) {
           lastError = error;
           if (isGeminiKeyError(error)) throw error;
+          if (isGeminiQuotaError(error)) throw error; // 한도 초과는 툴·모델을 바꿔도 같습니다
           if (error.status === 400) continue; // 툴 미지원 → 다음 툴 이름/모델
-          break; // 모델 없음·한도·서버 오류 → 다음 모델
+          break; // 모델 없음·서버 오류 → 다음 모델
         }
       }
       if (attempts >= 6) break;
@@ -2777,16 +2778,54 @@
     return { blocks, tags };
   }
 
-  /* --- Gemini: 최신 Flash-Lite를 먼저, 막히면 다음 모델로 자동 재시도 --- */
+  /* --- Gemini: 최신 Flash-Lite를 먼저, 막히면 다음 모델로 자동 재시도 ---
+     무료 티어 한도는 모델마다 따로입니다(3.5/3.1 Flash-Lite 하루 500회, Flash 하루 20회).
+     그래서 한 모델이 한도에 막히면 다음 모델로 넘어갑니다. */
 
   const GEMINI_MODEL_CHAIN = [
     "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
     "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
     "gemini-3-flash",
     "gemini-2.5-flash",
   ];
   const LS_GEMINI_MODEL = "tw_gemini_model_v1";
+  const LS_GROUNDING_BLOCK = "tw_grounding_block_until";
+
+  // 무료 티어에서는 구글 검색 그라운딩이 열려 있지 않아 429가 납니다.
+  // 한 번 확인되면 잠시 검색 도구 없이 불러, 매번 한 번씩 실패하며 한도를 쓰는 일을 줄입니다.
+  let groundingQuotaUntil = Number(localStorage.getItem(LS_GROUNDING_BLOCK)) || 0;
+
+  function groundingSearchReady() {
+    return Date.now() >= groundingQuotaUntil;
+  }
+
+  function geminiRetryDelayMs(error) {
+    if (!error) return 0;
+    if (error.retryDelayMs) return error.retryDelayMs;
+    const match = String(error.message || "").match(/retry in ([\d.]+)\s*s/i);
+    if (match) return Math.round(parseFloat(match[1]) * 1000);
+    return 0;
+  }
+
+  function isGeminiQuotaError(error) {
+    if (!error) return false;
+    if (error.status === 429) return true;
+    return /RESOURCE_EXHAUSTED|exceeded your current quota|quota|rate.?limit/i.test(
+      `${error.message || ""} ${error.reason || ""}`
+    );
+  }
+
+  function noteGroundingQuota(error) {
+    // 분당 한도일 수도 있어 너무 길게 잠그지 않습니다(기본 30분, 최대 1시간).
+    const wait = geminiRetryDelayMs(error);
+    const ms = Math.max(10 * 60 * 1000, Math.min(60 * 60 * 1000, wait || 30 * 60 * 1000));
+    groundingQuotaUntil = Date.now() + ms;
+    try {
+      localStorage.setItem(LS_GROUNDING_BLOCK, String(groundingQuotaUntil));
+    } catch (e) {}
+  }
 
   function prettyGeminiModel(model) {
     const name = safeText(model).replace(/^models\//, "");
@@ -2857,6 +2896,12 @@
       error.status = response.status;
       error.model = model;
       error.reason = (data.error && data.error.status) || "";
+      const details = (data.error && data.error.details) || [];
+      details.forEach((detail) => {
+        if (!detail || !/RetryInfo/i.test(String(detail["@type"] || ""))) return;
+        const seconds = parseFloat(String(detail.retryDelay || "").replace(/[^\d.]/g, ""));
+        if (seconds > 0) error.retryDelayMs = Math.round(seconds * 1000);
+      });
       throw error;
     }
 
@@ -2896,17 +2941,27 @@
     try {
       return await geminiRequest(model, prompt, key, options);
     } catch (error) {
-      // 모델/요금제가 google_search 도구를 거부하면 도구 없이 다시 시도합니다.
-      // 글 생성이 검색 도구 때문에 멈추지 않게 하는 안전 폴백입니다.
-      if (options.googleSearch && error && error.status === 400) {
+      // 검색 도구를 거부하거나(400) 검색 그라운딩 한도를 넘으면(429),
+      // 같은 모델에서 검색 없이 한 번 더 시도해 글 생성이 멈추지 않게 합니다.
+      const canRetry =
+        options.googleSearch && error && (error.status === 400 || error.status === 429);
+      if (!canRetry) throw error;
+      try {
         const result = await geminiRequest(model, prompt, key, {
           ...options,
           googleSearch: false,
         });
         result.searchSkipped = true;
+        // 검색 때문에 429가 난 거라면, 다음부터는 검색을 빼고 바로 부릅니다.
+        if (error.status === 429) noteGroundingQuota(error);
         return result;
+      } catch (fallbackError) {
+        // 검색을 빼고도 막혔으면 이 오류가 진짜 원인입니다.
+        fallbackError.searchFallbackTried = true;
+        fallbackError.searchStatus = error.status;
+        fallbackError.searchQuota = error.status === 429;
+        throw fallbackError;
       }
-      throw error;
     }
   }
 
@@ -2958,40 +3013,78 @@
       if (!order.includes(model)) order.push(model);
     });
 
+    const photoCount = (options.photos || []).length;
+    // 최근에 검색 그라운딩이 한도에 막혔다면, 이번에는 검색 없이 바로 부릅니다.
+    const skipSearch = Boolean(options.googleSearch) && !groundingSearchReady();
+    const callOptions = skipSearch ? { ...options, googleSearch: false } : options;
+
     let lastError = null;
     let modelProblem = false;
+    let quotaError = null;
+    let quotaHits = 0;
+
+    const throwQuota = (error) => {
+      const quota = new Error(
+        "구글 무료 API 요청 한도를 잠시 넘었어요. 1분 정도 기다렸다가 다시 누르거나, 사진 수를 줄여서 시도해 주세요. " +
+          `(마지막 응답: ${String((error && error.message) || "HTTP 429")})`
+      );
+      quota.status = 429;
+      quota.reason = "RESOURCE_EXHAUSTED";
+      quota.photoCount = photoCount;
+      quota.searchSkipped = skipSearch || Boolean(error && error.searchFallbackTried);
+      quota.retryDelayMs = geminiRetryDelayMs(error);
+      throw quota;
+    };
 
     for (const model of order) {
       try {
-        const result = await geminiGenerate(model, prompt, key, options);
+        const result = await geminiGenerate(model, prompt, key, callOptions);
         if (model !== cached) localStorage.setItem(LS_GEMINI_MODEL, model);
+        if (skipSearch) result.searchSkipped = true;
         return result;
       } catch (error) {
         lastError = error;
         if (isGeminiKeyError(error)) throw error;
-        const retryable =
-          isMissingGeminiModel(error) ||
-          error.status === 429 ||
-          (error.status >= 500 && error.status < 600);
-        if (isMissingGeminiModel(error)) modelProblem = true;
-        if (retryable) continue;
+        if (isGeminiQuotaError(error)) {
+          // 모델마다 무료 한도가 따로라 다음 모델은 통할 수 있습니다.
+          // 다만 두 모델에서 연속 429가 나면 더 두드리지 않고 한도 초과로 안내합니다.
+          if (!quotaError) quotaError = error;
+          quotaHits += 1;
+          if (quotaHits >= 2) break;
+          continue;
+        }
+        if (isMissingGeminiModel(error)) {
+          modelProblem = true;
+          continue;
+        }
+        if (error.status >= 500 && error.status < 600) continue;
         throw error;
       }
     }
+
+    // 앞선 모델이 404였더라도 마지막 응답이 429라면 "모델을 찾지 못했어요"가 아니라
+    // 한도 초과로 정확히 안내합니다. 429 뒤에는 모델 목록 조회도 하지 않습니다.
+    if (quotaError) throwQuota(quotaError);
 
     // 마지막 수단: 모델 목록에서 generateContent를 지원하는 Flash 계열을 찾아 호출
     const discovered = await listGeminiFlashModels(key).catch(() => []);
     for (const model of discovered) {
       if (order.includes(model)) continue;
       try {
-        const result = await geminiGenerate(model, prompt, key, options);
+        const result = await geminiGenerate(model, prompt, key, callOptions);
         localStorage.setItem(LS_GEMINI_MODEL, model);
+        if (skipSearch) result.searchSkipped = true;
         return result;
       } catch (error) {
         lastError = error;
         if (isGeminiKeyError(error)) throw error;
+        if (isGeminiQuotaError(error)) {
+          quotaError = error;
+          break;
+        }
       }
     }
+    if (quotaError) throwQuota(quotaError);
 
     if (modelProblem) {
       throw new Error(
@@ -3716,11 +3809,16 @@
 
     if (mode === "ai") {
       if (settings.hasKey()) {
+        const searchOn = groundingSearchReady();
         modeNote.innerHTML = `현재 <b>${
           settings.provider === "openai"
             ? "OpenAI GPT-4o mini"
             : prettyGeminiModel(localStorage.getItem(LS_GEMINI_MODEL) || GEMINI_MODEL_CHAIN[0])
-        }</b>로 글을 씁니다. 글을 쓰기 전 <b>구글 검색</b>으로 최신 영업시간·가격을 확인하고, 올린 사진도 함께 봅니다.`;
+        }</b>로 글을 씁니다. ${
+          searchOn
+            ? "글을 쓰기 전 <b>구글 검색</b>으로 최신 영업시간·가격을 확인하고, 올린 사진도 함께 봅니다."
+            : "<b>구글 검색</b>은 무료 한도 때문에 잠시 쉬고, 올린 사진과 함께 글을 씁니다."
+        }`;
         generateLabel.textContent = "AI로 초안 만들기";
       } else {
         modeNote.innerHTML =
@@ -3738,6 +3836,30 @@
   }
 
   const genError = $("#genError");
+
+  function geminiErrorGuide(message, error) {
+    const status = error && error.status;
+    if (
+      status === 401 ||
+      status === 403 ||
+      /API key|API_KEY|permission_denied|unauthenticated|자격/i.test(message)
+    ) {
+      return "API 키가 올바르지 않거나 권한이 없어요. 설정에서 키를 다시 확인해 주세요.";
+    }
+    if (status === 429 || /429|quota|RESOURCE_EXHAUSTED|요청 한도를|한도를 잠시/i.test(message)) {
+      const photos = (error && error.photoCount) || 0;
+      return photos >= 3
+        ? "구글 무료 API 요청 한도를 잠시 넘었어요. 1분 정도 기다렸다가 다시 누르거나, 사진 수를 줄여서 시도해 주세요."
+        : "구글 무료 API 요청 한도를 잠시 넘었어요. 1분 정도 기다렸다가 다시 눌러 주세요.";
+    }
+    if (/모델을 찾지 못|no longer available|not found|404/i.test(message)) {
+      return "AI 모델을 찾지 못했어요. 잠시 후 다시 시도하거나, 설정에서 키를 다시 저장해 주세요.";
+    }
+    if (/Failed to fetch|NetworkError|Load failed/i.test(message)) {
+      return "AI 서버에 연결하지 못했어요. 네트워크나 브라우저 확장 프로그램 차단일 수 있어요. 데모 모드는 정상 동작합니다.";
+    }
+    return "초안을 만들지 못했어요. 잠시 후 다시 시도해 주세요.";
+  }
 
   function showGenError(guide, detail) {
     if (!genError) return;
@@ -3797,6 +3919,7 @@
         let raw = "";
         let modelLabel = "";
         let searched = false;
+        let searchSkipped = false;
         const aiPhotos = photoCount ? await photosForAi() : [];
         if (settings.provider === "openai") {
           raw = await callOpenai(prompt, key, { photos: aiPhotos });
@@ -3809,6 +3932,7 @@
           raw = generated.text;
           modelLabel = prettyGeminiModel(generated.model);
           searched = Boolean(generated.grounding);
+          searchSkipped = Boolean(generated.searchSkipped);
         }
         const parsed = extractAiBlocks(sanitizeAiText(raw, input));
         if (parsed.blocks.length < 3) {
@@ -3830,7 +3954,9 @@
           searched,
         });
         toast(
-          `AI 초안을 만들었어요 · ${modelLabel}${searched ? " · 구글 검색 반영" : ""}`
+          `AI 초안을 만들었어요 · ${modelLabel}${
+            searched ? " · 구글 검색 반영" : searchSkipped ? " · 구글 검색 없이" : ""
+          }`
         );
       } else {
         await sleep(320); // brief pause so the button state is visible
@@ -3845,18 +3971,7 @@
       }
     } catch (error) {
       const message = String((error && error.message) || error);
-      let guide = "초안을 만들지 못했어요. 잠시 후 다시 시도해 주세요.";
-      if (/API key|401|403|permission|invalid|자격/i.test(message)) {
-        guide = "API 키가 올바르지 않거나 권한이 없어요. 설정에서 키를 다시 확인해 주세요.";
-      } else if (/모델을 찾지 못|no longer available|not found|404/i.test(message)) {
-        guide =
-          "AI 모델을 찾지 못했어요. 잠시 후 다시 시도하거나, 설정에서 키를 다시 저장해 주세요.";
-      } else if (/429|quota|rate/i.test(message)) {
-        guide = "요청 한도를 넘었어요. 잠시 후 다시 시도해 주세요.";
-      } else if (/Failed to fetch|NetworkError|Load failed/i.test(message)) {
-        guide =
-          "AI 서버에 연결하지 못했어요. 네트워크나 브라우저 확장 프로그램 차단일 수 있어요. 데모 모드는 정상 동작합니다.";
-      }
+      const guide = geminiErrorGuide(message, error);
       toast(guide);
       showGenError(guide, message);
     } finally {
@@ -4164,6 +4279,15 @@
       postToHtml,
       buildPrompt,
       resizePhotoForAi,
+      callGemini,
+      geminiGenerate,
+      geminiErrorGuide,
+      geminiModelChain: GEMINI_MODEL_CHAIN,
+      groundingSearchReady,
+      resetGroundingQuota() {
+        groundingQuotaUntil = 0;
+        localStorage.removeItem(LS_GROUNDING_BLOCK);
+      },
     };
   }
 })();
