@@ -3978,7 +3978,9 @@
         showResult({ blocks, tags, prompt, place: input.place });
         toast(
           state.photos.length
-            ? `샘플 초안을 만들었어요 · 사진 ${Math.min(state.photos.length, MAX_AI_PHOTOS)}장 배치`
+            ? `샘플 초안을 만들었어요 · 사진 ${
+                (state.blocks || []).filter((block) => block.type === "photo").length
+              }장 배치`
             : "샘플 초안을 만들었어요"
         );
       }
