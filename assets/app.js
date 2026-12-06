@@ -3024,9 +3024,13 @@
     let quotaHits = 0;
 
     const throwQuota = (error) => {
+      const detail = String((error && error.message) || "HTTP 429").replace(
+        /\s*\(HTTP \d+\)\s*$/,
+        ""
+      );
       const quota = new Error(
         "구글 무료 API 요청 한도를 잠시 넘었어요. 1분 정도 기다렸다가 다시 누르거나, 사진 수를 줄여서 시도해 주세요. " +
-          `(마지막 응답: ${String((error && error.message) || "HTTP 429")})`
+          `(마지막 응답: ${detail})`
       );
       quota.status = 429;
       quota.reason = "RESOURCE_EXHAUSTED";
