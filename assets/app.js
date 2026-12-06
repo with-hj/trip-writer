@@ -203,7 +203,7 @@
 
   /* ---------- AI용 사진 축소 (긴 변 768px · JPEG 0.72) ---------- */
 
-  const MAX_AI_PHOTOS = 8;
+  const MAX_AI_PHOTOS = 20;
   const AI_PHOTO_MAX_SIDE = 768;
   const AI_PHOTO_QUALITY = 0.72;
 
@@ -2566,13 +2566,19 @@
       .filter(Boolean);
     const memoTokens = memoNumberTokens(input.notes);
 
+    // 8장까지는 기존처럼 6장 안팎, 그보다 많으면 올린 장수의 60% 안팎을 본문에 배치합니다.
+    const photoPlaceCount = Math.min(
+      photoCount,
+      Math.max(6, Math.round(photoCount * 0.6))
+    );
+
     const photoGuide = photoCount
       ? [
           "[사진 분석 — 매우 중요]",
           `- 이 요청에는 [사진 1]부터 [사진 ${photoCount}]까지 ${photoCount}장이 함께 전송됩니다. 각 사진을 순서대로 보고 무엇이 찍혔는지 파악하세요. (외관·간판, 메뉴판·가격표, 내부 공간, 음식·시설, 풍경 등)`,
           "- 사진에서 읽은 정보(메뉴명·가격·코스·시설·안내문)는 본문에 자연스럽게 반영합니다. 사진에서 확인되지 않은 내용은 지어내지 않습니다.",
           "- 본문 문단과 문단 사이, 또는 소제목 바로 아래에 사진 마커를 독립된 한 줄로 넣습니다: `[[PHOTO:1|짧은 캡션]]`",
-          `- 사진 번호는 1~${photoCount}만 씁니다. 각 번호는 한 번만 쓰고, ${Math.min(photoCount, 6)}장 안팎을 글 흐름에 맞게 나눠 배치합니다.`,
+          `- 사진 번호는 1~${photoCount}만 씁니다. 각 번호는 한 번만 쓰고, ${photoPlaceCount}장 안팎을 글 흐름에 맞게 나눠 배치합니다.`,
           "- 마커를 문단 안에 넣지 말고, 마지막에 사진을 몰아 넣지도 마세요. '사진 1', '[사진]', '[📷]' 같은 다른 표기는 쓰지 않습니다.",
           "- 캡션은 사진에 실제로 보이는 것만 10자 안팎으로 씁니다. 예) `[[PHOTO:1|매장 외관]]`, `[[PHOTO:2|가격표]]`",
         ]
